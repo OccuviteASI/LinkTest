@@ -21,10 +21,13 @@ from typing import Callable
 
 class Tray:
     def __init__(self, icon_file: str | None, on_open: Callable[[], None], on_update: Callable[[], None],
-                 on_quit: Callable[[], None], update_label: Callable[[], str | None]):
+                 on_quit: Callable[[], None], update_label: Callable[[], str | None],
+                 toggles: list | None = None):
         self.icon_file = icon_file
         self.on_open, self.on_update, self.on_quit = on_open, on_update, on_quit
         self.update_label = update_label        # None hides the menu item
+        # [(label, is_on(), set_on(bool), shown())]: checkable menu items (Start with Windows, Close to tray)
+        self.toggles = toggles or []
         self.icon = None
         self.ok = False                         # the icon is really in a tray
         self.backend = ""
@@ -55,6 +58,10 @@ class Tray:
             item("Open LinkTest", self._open, default=True),
             item(lambda _i: self.update_label() or "Update LinkTest", self._update,
                  visible=lambda _i: self.update_label() is not None),
+            pystray.Menu.SEPARATOR,
+            *[item(label, self._toggle(is_on, set_on), checked=lambda _i, f=is_on: bool(f()),
+                   visible=lambda _i, f=shown: bool(f()))
+              for label, is_on, set_on, shown in self.toggles],
             pystray.Menu.SEPARATOR,
             item("Quit LinkTest", self._quit),
         )
@@ -124,6 +131,15 @@ class Tray:
 
     def _update(self, *_a) -> None:
         threading.Thread(target=self.on_update, daemon=True).start()
+
+    def _toggle(self, is_on, set_on):
+        def flip(*_a):
+            try:
+                set_on(not is_on())
+            except Exception as e:
+                self.notify(str(e))
+            self.refresh()
+        return flip
 
     def _quit(self, *_a) -> None:
         threading.Thread(target=self.on_quit, daemon=True).start()

@@ -32,7 +32,7 @@ import pcaptool as pc
 import wifiscan as ws
 
 APP_NAME = "LinkTest"
-VERSION = "0.15.1"
+VERSION = "0.16.0"
 IS_WIN = os.name == "nt"
 IS_LINUX = sys.platform.startswith("linux")
 IS_MAC = sys.platform == "darwin"
@@ -298,15 +298,33 @@ class App:
         try:
             import tray as tr
         except Exception:
+            if self.hidden:   # started with --tray but there is no tray: show the window
+                self.show_windows()
             return
         png = os.path.join(resource_dir(), "assets", "linktest.ico" if IS_WIN else "linktest.png")
+        import autostart
+        toggles = [("Start with Windows" if IS_WIN else "Start at login", autostart.enabled, self.set_autostart,
+                    autostart.supported),
+                   ("Close to tray", lambda: bool(self.settings.get("trayClose")), self.set_tray_close, lambda: True)]
         t = tr.Tray(png if os.path.isfile(png) else None, self.show_windows, self.start_update, self.quit,
-                    self.tray_update_label)
+                    self.tray_update_label, toggles)
         self.tray = t
         if t.start():
             t.set_title(f"{APP_NAME} {VERSION}")
         elif self.hidden:
             self.show_windows()
+
+    def set_autostart(self, on: bool) -> None:
+        import autostart
+        autostart.set_enabled(on)
+        if self.tray:
+            self.tray.refresh()
+
+    def set_tray_close(self, on: bool) -> None:
+        self.settings["trayClose"] = bool(on)
+        self.save_settings()
+        if self.tray:
+            self.tray.refresh()
 
     def tray_update_label(self) -> str | None:
         if self.update_mode()[0] is None:
@@ -617,6 +635,7 @@ class Handler(BaseHTTPRequestHandler):
                 "progress": app.update_progress,
                 "tray": app.tray_ok(), "trayMenu": bool(app.tray and app.tray.has_menu), "windowed": app.windowed,
                 "trayMinimize": app.settings.get("trayMinimize", True), "trayClose": bool(app.settings.get("trayClose")),
+                "autostart": _autostart_state(), "isWindows": IS_WIN,
                 "updateCheck": app.settings.get("updateCheck", True),
                 # Ask once per launch, in one window, when the launch check found an update
                 "prompt": bool(py and not app.update_prompted and app.settings.get("updateCheck", True)
@@ -812,6 +831,8 @@ class Handler(BaseHTTPRequestHandler):
                 patch = body.get("patch") or {}
                 app.settings.update(patch)
                 app.save_settings()
+                if app.tray and ("trayClose" in patch or "trayMinimize" in patch):
+                    app.tray.refresh()   # the tray menu's check marks follow Settings
                 return self._json({"settings": app.settings})
             if p == "/api/history/delete":
                 hid = body.get("id")
@@ -873,6 +894,12 @@ class Handler(BaseHTTPRequestHandler):
                         or host not in ("127.0.0.1", "localhost")):
                     return self._json({"error": "Refused."}, 403)
                 return self._json({"text": read_clipboard()[:100_000]})
+            if p == "/api/autostart":
+                try:
+                    app.set_autostart(bool(body.get("on")))
+                except Exception as e:
+                    return self._json({"error": f"Could not change it: {e}"})
+                return self._json(self._update_status())
             if p == "/api/update/prompted":
                 app.update_prompted = True
                 return self._json({"ok": True})
@@ -1124,7 +1151,7 @@ def _wire_geometry_saving(app: App, win):
     return state
 
 
-def open_native_window(app: App, url: str):
+def open_native_window(app: App, url: str, hidden: bool = False):
     import webview
     geo = _saved_geometry(app)
     extra = bool(app.windows)  # a second window: offset so it does not hide the first
@@ -1133,7 +1160,9 @@ def open_native_window(app: App, url: str):
         kw["x"] = geo["x"] + (40 if extra else 0)
         kw["y"] = geo["y"] + (40 if extra else 0)
     win = webview.create_window(APP_NAME, url, min_size=WINDOW_MIN, text_select=True, zoomable=False,
-                                background_color="#f3f5f9", **kw)
+                                background_color="#f3f5f9", hidden=hidden, **kw)
+    if hidden:
+        app.hidden.append(win)   # started in the tray (--tray, e.g. at sign-in)
     win.events.closed += lambda: app.on_window_closed(win)
     win.events.closing += lambda: app.on_closing(win)      # runs first: may keep it in the tray
     win.events.minimized += lambda: app.on_minimized(win)
@@ -1171,7 +1200,7 @@ def open_native_window(app: App, url: str):
     return win
 
 
-def run_windowed(app: App, url: str, sd: str, verbose: bool) -> bool:
+def run_windowed(app: App, url: str, sd: str, verbose: bool, in_tray: bool = False) -> bool:
     """Show the UI in a native window; returns False if pywebview is unavailable.
 
     Blocks until the last window is closed.
@@ -1185,7 +1214,7 @@ def run_windowed(app: App, url: str, sd: str, verbose: bool) -> bool:
         os.environ.setdefault("QTWEBENGINE_DISABLE_SANDBOX", "1")
     webview.settings["ALLOW_DOWNLOADS"] = False        # exports go through /api/export
     webview.settings["OPEN_EXTERNAL_LINKS_IN_BROWSER"] = True
-    open_native_window(app, url)
+    open_native_window(app, url, hidden=in_tray)
     threading.Thread(target=app.start_tray, name="tray-start", daemon=True).start()
     webview.start(gui=gui_backend(), private_mode=False, storage_path=webview_storage_dir(sd),
                   icon=icon_path(), debug=verbose)
@@ -1223,6 +1252,14 @@ def _refresh_shell_icon(path: str) -> None:
         shell32.SHChangeNotify(0x08000000, 0x0000 | 0x1000, None, None)  # ASSOCCHANGED: refresh cached icons
     except Exception:
         pass
+
+
+def _autostart_state() -> dict:
+    try:
+        import autostart
+        return {"supported": autostart.supported(), "on": autostart.enabled()}
+    except Exception:
+        return {"supported": False, "on": False}
 
 
 def _cleanup_after_update() -> None:
@@ -1276,6 +1313,7 @@ def main(argv=None) -> int:
     ap.add_argument("--no-open", action="store_true", help="just run the server; print the URL")
     ap.add_argument("--verbose", action="store_true", help="log HTTP requests / enable devtools")
     ap.add_argument("--after-update", type=int, default=0, help=argparse.SUPPRESS)
+    ap.add_argument("--tray", action="store_true", help="start in the system tray without a window (start with Windows)")
     ns = ap.parse_args(argv)
     if ns.after_update:
         # Started by an in-app update: let the old LinkTest finish closing before the
@@ -1286,6 +1324,8 @@ def main(argv=None) -> int:
             time.sleep(0.5)
     if getattr(sys, "frozen", False):
         threading.Thread(target=_cleanup_after_update, daemon=True).start()
+        import autostart
+        threading.Thread(target=autostart.refresh, daemon=True).start()   # follow the exe if it moved
         if ns.after_update and IS_WIN:
             threading.Thread(target=_refresh_shell_icon, args=(sys.executable,), daemon=True).start()
 
@@ -1339,7 +1379,7 @@ def main(argv=None) -> int:
     st = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.5}, daemon=True)
     st.start()
     try:
-        if not run_windowed(app, url, sd, ns.verbose):
+        if not run_windowed(app, url, sd, ns.verbose, in_tray=ns.tray):
             print("pywebview is not installed; opening the default browser instead "
                   "(pip install -r requirements.txt for the native window).")
             app.windowed = False

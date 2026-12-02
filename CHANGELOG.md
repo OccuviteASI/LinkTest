@@ -3,6 +3,18 @@
 All notable changes to LinkTest. The version number is defined once, in
 `linktest.py` (`VERSION`), and read by the UI and `build.py`.
 
+## 0.16.0 - 2026-12-02
+
+- **Start with Windows**: in the tray icon's menu (checked when on) and in
+  Settings → Window. LinkTest then starts when you sign in, straight into
+  the tray without a window (it opens the window if there is no tray).
+  Stored as a per-user Run entry (no admin rights); it follows LinkTest.exe
+  if you move it. Linux: an autostart entry, Settings only.
+- **Close to tray** in the tray icon's menu too (checked when on): the same
+  switch as "Keep running in the tray when the window is closed" in
+  Settings, and the two stay in step.
+- `LinkTest --tray` starts in the tray without a window.
+
 ## 0.15.1 - 2026-12-02
 
 - After an update, LinkTest tells Windows that LinkTest.exe changed, so

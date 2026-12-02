@@ -1532,6 +1532,10 @@ function updRender() {
   $('#trayMin').checked = !!st.trayMinimize;
   $('#trayClose').checked = !!st.trayClose;
   $('#trayMin').disabled = $('#trayClose').disabled = !st.tray;
+  const as = st.autostart || {};
+  $('#autoStartBox').classList.toggle('hidden', !as.supported);
+  $('#autoStart').checked = !!as.on;
+  $('#autoStartLabel').textContent = st.isWindows ? 'Start with Windows (opens in the tray when I sign in)' : 'Start when I sign in (opens in the tray)';
   $('#trayNote').textContent = st.tray ? 'Clicking the tray icon opens LinkTest again' + (st.trayMenu ? '; right-click it for Update and Quit.' : '. Update and Quit are here in Settings.')
     : 'No system tray was found on this desktop, so minimizing and closing work as usual.';
 }
@@ -1636,6 +1640,7 @@ function wireUpdates() {
   $('#updAuto').onchange = e => save({ updateCheck: e.target.checked });
   $('#trayMin').onchange = e => save({ trayMinimize: e.target.checked });
   $('#trayClose').onchange = e => save({ trayClose: e.target.checked });
+  $('#autoStart').onchange = async e => { const r = await api('/api/autostart', { on: e.target.checked }); if (r.error) toast(r.error); await updLoad(); };
   $('#btnQuit').onclick = async () => { await api('/api/quit', {}); };
   $('#updSkip').onclick = () => $('#updDialog').close();
   $('#updNow').onclick = () => { $('#updDialog').close(); updStartNow(); };

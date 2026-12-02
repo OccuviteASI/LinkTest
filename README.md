@@ -190,7 +190,10 @@ LinkTest**, **Update LinkTest** and **Quit LinkTest**. Settings → Window turns
 minimize-to-tray off, or makes closing the window keep LinkTest running in the
 tray too (so the ping monitor keeps watching), with a **Quit LinkTest** button
 there. Starting LinkTest again while it is in the tray brings the window back.
-Linux uses the X11 system tray (KDE, Xfce, Cinnamon, MATE; GNOME needs the
+The tray menu also has **Start with Windows** and **Close to tray**, each
+with a check mark when on (also in Settings → Window). Start with Windows
+adds a per-user Run entry (no admin rights) that starts LinkTest in the tray
+when you sign in; `LinkTest --tray` does the same by hand. Linux uses the X11 system tray (KDE, Xfce, Cinnamon, MATE; GNOME needs the
 AppIndicator extension), where the icon has no menu; without a tray,
 minimizing and closing work as before.
 

@@ -91,6 +91,7 @@ them refuses to run ("Security validation failure"). `/api/update/start` and
 | `ui/tools.js` | Tabs, Scan, Ping monitor (route table + latency chart, collapsible cards), DNS compare. |
 | `ui/style.css` | Design tokens (light/dark via `prefers-color-scheme`), components. |
 | `fetch-helpers.py` | Downloads and SHA-256-pins bundled helpers into `bin/<tag>/` and `assets/` (iperf3 per platform, MAC vendor table). Never used at runtime. |
+| `autostart.py` | Start at sign-in: HKCU Run value `LinkTest` = `"<exe>" --tray` (Linux: ~/.config/autostart/linktest.desktop); `refresh()` at each start follows a moved exe. Tray menu + Settings → Window; `/api/autostart`. |
 | `tray.py` | System-tray icon (pystray): Open / Update / Quit menu, `ok` only when really docked; X11 click fix. |
 | `selfupdate.py` | Release-mode update (copies without a source folder): read `release.json` from the latest GitHub release, download + SHA-256 check, rename the running exe aside, put the new one in place. |
 | `tools/release_info.py` | For the release workflow: VERSION, `release.json` (changes per version from CHANGELOG, asset SHA-256), notes, SHA256SUMS. |
@@ -159,7 +160,7 @@ The UI never touches the OS; it calls the local JSON API. Two patterns:
 
 | Path | Content |
 |---|---|
-| `settings.json` | `lastOpts` (speed test), `recentHosts` (last 5 speed-test servers), `iperfPath` (dev override), `lastTab`, `scanRange`, `scanPorts`, `scanOpts`, `pingTargets` `[{id, host, label, interval, timeoutMs, paused, muted, hopsOn, collapsed, order}]`, `pingRetentionDays` (30), `pingOutageThreshold` (3), `dnsCustomServers`, `dnsLastType` | `wifiFilters` + `wifiShowStale` (Wi‑Fi tab filters), `collapsed {key: bool}` (collapsible cards, keys like `scan.devices`). `trayMinimize` (default on), `trayClose` (default off), `trayHintShown`, `updateCheck` (default on). `window: {width, height, x, y, maximized}` is written by the native window's resized/moved/maximized/restored/closing events (debounced) and restored by `open_native_window`.
+| `settings.json` | `lastOpts` (speed test), `recentHosts` (last 5 speed-test servers), `iperfPath` (dev override), `lastTab`, `scanRange`, `scanPorts`, `scanOpts`, `pingTargets` `[{id, host, label, interval, timeoutMs, paused, muted, hopsOn, collapsed, order}]`, `pingRetentionDays` (30), `pingOutageThreshold` (3), `dnsCustomServers`, `dnsLastType` | `wifiFilters` + `wifiShowStale` (Wi‑Fi tab filters), `collapsed {key: bool}` (collapsible cards, keys like `scan.devices`). `trayMinimize` (default on), `trayClose` (also in the tray menu), `trayClose` (default off), `trayHintShown`, `updateCheck` (default on). `window: {width, height, x, y, maximized}` is written by the native window's resized/moved/maximized/restored/closing events (debounced) and restored by `open_native_window`.
 | `history.json` | Speed-test results (≤ 300), each `{id, ts, label?, mode, opts, cmd, summary, intervals, iperfVersion, host}` |
 | `pings/<targetId>/<YYYY-MM-DD>.csv` | `ts,rtt_ms,status` per sample; written every 5 s; pruned after `pingRetentionDays` |
 | `captures/<id>.pcapng` + `captures.json` | Recordings and their index (name, connection, filter, times, counts); `<id>.meta.json` / `<id>.stop` are the helper's status and stop-flag files |
