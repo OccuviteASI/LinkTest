@@ -3,6 +3,16 @@
 All notable changes to LinkTest. The version number is defined once, in
 `linktest.py` (`VERSION`), and read by the UI and `build.py`.
 
+## 0.15.0 - 2026-12-02
+
+- **New look: amber.** The icon (window, taskbar, tray, the exe itself) is
+  now an ASI-amber square with a dark line instead of blue, and the app
+  matches: amber buttons and active tab with dark text on them, and a darker
+  amber for links and highlighted text so it stays readable on white
+  (brighter amber in dark mode). Warnings moved from amber to orange, and the
+  speed test's second direction from orange to blue, so neither is mistaken
+  for the accent.
+
 ## 0.14.4 - 2026-11-17
 
 - Updates are always the ready-made download from GitHub. The Settings

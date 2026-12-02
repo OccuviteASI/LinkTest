@@ -46,10 +46,10 @@ class Tray:
         except Exception:
             return False
         try:
-            image = Image.open(self.icon_file) if self.icon_file else Image.new("RGBA", (64, 64), (42, 120, 214, 255))
+            image = Image.open(self.icon_file) if self.icon_file else Image.new("RGBA", (64, 64), (240, 173, 0, 255))
             image.load()
         except Exception:
-            image = Image.new("RGBA", (64, 64), (42, 120, 214, 255))
+            image = Image.new("RGBA", (64, 64), (240, 173, 0, 255))
         item = pystray.MenuItem
         menu = pystray.Menu(
             item("Open LinkTest", self._open, default=True),
