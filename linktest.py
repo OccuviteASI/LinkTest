@@ -32,7 +32,7 @@ import pcaptool as pc
 import wifiscan as ws
 
 APP_NAME = "LinkTest"
-VERSION = "0.15.0"
+VERSION = "0.15.1"
 IS_WIN = os.name == "nt"
 IS_LINUX = sys.platform.startswith("linux")
 IS_MAC = sys.platform == "darwin"
@@ -1212,6 +1212,19 @@ def _pid_alive(pid: int) -> bool:
         return True
 
 
+def _refresh_shell_icon(path: str) -> None:
+    """After an update replaced the exe at the same path, tell Explorer and the taskbar so they
+    redraw its icon instead of showing the cached old one."""
+    try:
+        import ctypes
+        shell32 = ctypes.windll.shell32
+        shell32.SHChangeNotify.argtypes = [ctypes.c_long, ctypes.c_uint, ctypes.c_void_p, ctypes.c_void_p]
+        shell32.SHChangeNotify(0x00002000, 0x0005 | 0x1000, ctypes.c_wchar_p(path), None)  # UPDATEITEM, PATHW|FLUSH
+        shell32.SHChangeNotify(0x08000000, 0x0000 | 0x1000, None, None)  # ASSOCCHANGED: refresh cached icons
+    except Exception:
+        pass
+
+
 def _cleanup_after_update() -> None:
     """Delete LinkTest.exe.old once the old process has let go of it."""
     import selfupdate
@@ -1273,6 +1286,8 @@ def main(argv=None) -> int:
             time.sleep(0.5)
     if getattr(sys, "frozen", False):
         threading.Thread(target=_cleanup_after_update, daemon=True).start()
+        if ns.after_update and IS_WIN:
+            threading.Thread(target=_refresh_shell_icon, args=(sys.executable,), daemon=True).start()
 
     sd = state_dir()
     if not ns.no_open:

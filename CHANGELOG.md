@@ -3,6 +3,14 @@
 All notable changes to LinkTest. The version number is defined once, in
 `linktest.py` (`VERSION`), and read by the UI and `build.py`.
 
+## 0.15.1 - 2026-12-02
+
+- After an update, LinkTest tells Windows that LinkTest.exe changed, so
+  Explorer and the taskbar show the new icon instead of the one they had
+  cached for that file (0.15.0 changed the icon inside the exe, but Windows
+  kept showing the old blue one). On a PC still showing the old icon,
+  `ie4uinit.exe -show` refreshes Windows' icon cache.
+
 ## 0.15.0 - 2026-12-02
 
 - **New look: amber.** The icon (window, taskbar, tray, the exe itself) is
