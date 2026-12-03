@@ -64,7 +64,7 @@ def sha256(path: str) -> str:
     return h.hexdigest()
 
 
-def write(assets: dict[str, str], commit: str) -> None:
+def write(assets: dict[str, str], commit: str, extra: list[str] | None = None) -> None:
     ver = version()
     sections = changelog_sections()
     mine = dict(sections).get(ver, "")
@@ -76,13 +76,17 @@ def write(assets: dict[str, str], commit: str) -> None:
         digest = sha256(path)
         info["assets"][tag] = {"name": os.path.basename(path), "sha256": digest, "size": os.path.getsize(path)}
         sums.append(f"{digest}  {os.path.basename(path)}")
+    for path in extra or []:   # other downloads (the zip): checksummed, not used by the in-app update
+        sums.append(f"{sha256(path)}  {os.path.basename(path)}")
     with open("release.json", "w", encoding="utf-8") as f:
         json.dump(info, f, indent=2)
     with open("SHA256SUMS.txt", "w", encoding="utf-8") as f:
         f.write("\n".join(sums) + "\n")
     with open("notes.md", "w", encoding="utf-8") as f:
         f.write((mine or f"LinkTest {ver}") + "\n\n---\nCopies of LinkTest update themselves from this release "
-                "(Settings > Updates). To install by hand, download LinkTest-win64.exe and run it.\n")
+                "(Settings > Updates).\n\n**To install by hand:** download **LinkTest-win64.zip**, unzip it and run "
+                "LinkTest.exe (browsers such as Chrome often block downloading a bare .exe; the zip gets "
+                "through). LinkTest-win64.exe is the same program, used by the in-app update.\n")
 
 
 def main(argv=None) -> int:
@@ -91,12 +95,13 @@ def main(argv=None) -> int:
     ap.add_argument("--write", action="store_true")
     ap.add_argument("--asset", action="append", default=[], help="tag=path")
     ap.add_argument("--commit", default="")
+    ap.add_argument("--extra", action="append", default=[], help="another download to checksum (e.g. the zip)")
     a = ap.parse_args(argv)
     if a.version:
         print(version())
         return 0
     if a.write:
-        write(dict(x.split("=", 1) for x in a.asset), a.commit)
+        write(dict(x.split("=", 1) for x in a.asset), a.commit, a.extra)
         return 0
     ap.print_help()
     return 2

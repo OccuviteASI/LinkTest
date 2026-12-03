@@ -177,7 +177,7 @@ itself (the running exe is renamed to `LinkTest.exe.old`, removed at the next
 start) and restarts, showing the progress in the button and in Settings. No
 Python or git needed. LinkTest must be in a folder the user can write to (not
 Program Files). Copies older than 0.14.0 cannot do this: give them
-`LinkTest-win64.exe` from the
+`LinkTest-win64.zip` (unzip; Chrome often blocks the bare `.exe`) from the
 [latest release](https://github.com/OccuviteASI/LinkTest/releases/latest) once.
 Running from source (`python linktest.py`) does not update itself; use
 `git pull`.

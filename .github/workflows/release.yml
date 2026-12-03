@@ -73,7 +73,9 @@ jobs:
         run: |
           v="${{ steps.ver.outputs.version }}"
           cp dist/win64/LinkTest.exe LinkTest-win64.exe
-          python tools/release_info.py --write --asset win64=LinkTest-win64.exe --commit "$GITHUB_SHA"
-          cat release.json
-          gh release create "v$v" LinkTest-win64.exe release.json SHA256SUMS.txt \
+          # The zip is for downloading by hand: browsers (Chrome) often block a bare .exe.
+          python -c "import zipfile; z = zipfile.ZipFile('LinkTest-win64.zip', 'w', zipfile.ZIP_DEFLATED); z.write('dist/win64/LinkTest.exe', 'LinkTest.exe'); z.close()"
+          python tools/release_info.py --write --asset win64=LinkTest-win64.exe --extra LinkTest-win64.zip --commit "$GITHUB_SHA"
+          cat release.json SHA256SUMS.txt
+          gh release create "v$v" LinkTest-win64.zip LinkTest-win64.exe release.json SHA256SUMS.txt \
             --title "LinkTest $v" --notes-file notes.md --target "$GITHUB_SHA"

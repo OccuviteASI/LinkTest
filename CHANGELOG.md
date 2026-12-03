@@ -3,6 +3,13 @@
 All notable changes to LinkTest. The version number is defined once, in
 `linktest.py` (`VERSION`), and read by the UI and `build.py`.
 
+## 0.16.1 - 2026-12-03
+
+- Every GitHub release now also has **LinkTest-win64.zip** (LinkTest.exe
+  inside) for installing by hand: Chrome often blocks downloading a bare
+  .exe, a zip gets through. The release text says to use it. The in-app
+  update keeps downloading the exe directly (no browser involved).
+
 ## 0.16.0 - 2026-12-02
 
 - **Start with Windows**: in the tray icon's menu (checked when on) and in
