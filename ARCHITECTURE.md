@@ -83,6 +83,8 @@ POST would otherwise need no preflight. `build.py` bundles
 | `linktest.py` | Entry point. `App` (settings, history, tool objects), `Handler` (static files, API guard, dispatch), the core API routes (one function each), `QuietServer`, native window helpers, `main()`. **Single source of `VERSION`.** |
 | `inettools.py` | Internet tab backend: `InternetSpeed` (Cloudflare `__down` / `__up`, 4 streams, urllib so the system proxy is honoured; history in `inet_history.json`), `public_trace`, `whois` (RDAP). Routes `/api/inet/*`, `/api/whois`. |
 | `toolbox.py` | Toolbox backend: `port_check`, `cert_check` (+ `cert_days_left` for the ping monitor), `subnet_calc`, `conn_info` (`_win_dhcp` via GetAdaptersInfo, `nat_check`). Routes `/api/tool/*`, `/api/conninfo`. |
+| `neighbors.py` | Switch port finder: `parse_lldp` / `parse_cdp`, `SwitchPortFinder` drives a short `CaptureSession` capture with the "lldp" filter, reads the growing file, stops on the first announcement and deletes the capture. Routes `/api/tool/switchport*`. |
+| `procnet.py` | Connections per program (`connections`, `by_program`) and `ProgramTraffic`: capture N seconds, `attribute` bytes by local port to the owning program (table sampled each second). Routes `/api/tool/programs*`. |
 | `scanlog.py` | Network change log: `Scanner.on_done` → `ScanLog.record` saves each finished scan per range in `scans.json` and diffs it with the previous one (`diff`). Routes `/api/scan/changes`. |
 | `ui/toolbox.js` | The Internet and Toolbox tabs (loaded after tools.js; registers `TAB_HOOKS` and Enter keys). |
 | `routes.py` | The route table: `@routes.get(path)` / `@routes.post(path)` register `fn(h, app, q_or_body)`; feature modules register their own routes when imported. |

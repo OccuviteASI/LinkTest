@@ -27,7 +27,7 @@ GET_ROUTES = [
     "/api/net/info", "/api/scan/events?since=0", "/api/scan/state", "/api/scan/csv", "/api/pings/targets",
     "/api/pings/samples?since=0", "/api/dns/servers", "/api/arp", "/api/wifi/state", "/api/wifi/history",
     "/api/wifi/csv", "/api/changelog", "/api/pcap/interfaces", "/api/pcap/status", "/api/pcap/list",
-    "/api/inet/state", "/api/conninfo?local=1", "/api/tool/quality",
+    "/api/inet/state", "/api/conninfo?local=1", "/api/tool/quality", "/api/tool/switchport", "/api/tool/programs",
 ]
 # (path, body, expected status)
 POST_ROUTES = [
@@ -166,6 +166,27 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(toolbox.LinkQuality._summarise("x", "x", lossy, 20, False)["lossPct"], 10.0)
         self.assertEqual(self.srv.call("POST", "/api/tool/mtu", {"host": ""})[0], 400)
         self.assertEqual(self.srv.call("POST", "/api/tool/snmp", {"host": ""})[0], 400)
+
+    def test_switch_announcements_and_traffic_by_program(self):
+        sys.path.insert(0, ROOT)
+        sys.path.insert(0, os.path.join(ROOT, "tests"))
+        import frames
+        import neighbors
+        import pcaptool
+        import procnet
+        lldp = neighbors.frame_neighbor(frames.lldp_frame())
+        self.assertEqual((lldp["systemName"], lldp["portId"], lldp["vlan"], lldp["managementAddress"]),
+                         ("sw-floor2-east", "Gi1/0/17", 120, "10.20.0.12"))
+        cdp = neighbors.frame_neighbor(frames.cdp_frame())
+        self.assertEqual((cdp["systemName"], cdp["portId"], cdp["vlan"]), ("core-sw1.example.com", "GigabitEthernet0/5", 30))
+        self.assertIsNone(neighbors.frame_neighbor(b"\xff" * 12 + b"\x08\x00" + b"\0" * 40))
+        summary = pcaptool.Dissector().summary(1, 0.0, frames.lldp_frame(), pcaptool.LINKTYPE_ETHERNET)
+        self.assertTrue(pcaptool.SimpleFilter(proto="lldp").matches(summary))
+        pk = [(0.0, "10.0.0.5", "8.8.8.8", 50000, 443, "tcp", 1000), (2.0, "8.8.8.8", "10.0.0.5", 443, 50000, "tcp", 9000),
+              (3.0, "10.0.0.9", "10.0.0.255", 137, 137, "udp", 90)]
+        res = procnet.attribute(pk, {("tcp", 50000): "browser"}, {"10.0.0.5"}, window=10)
+        self.assertEqual([(p["name"], p["down"], p["up"]) for p in res["programs"]], [("browser", 9000, 1000)])
+        self.assertEqual(res["seconds"], 10)
 
     def test_scan_change_log(self):
         sys.path.insert(0, ROOT)

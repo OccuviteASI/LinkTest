@@ -131,7 +131,11 @@ more than one is usually a rogue router). **Link quality** rates a path for
 voice and video calls (loss, delay, jitter, score); **MTU test** finds the
 largest packet that crosses a path unfragmented (VPN and tunnel trouble);
 **SNMP device viewer** shows a switch's or router's ports with link state,
-speed, traffic and errors. Small one-off tools: **port checker** (is TCP/UDP port X open on host Y?),
+speed, traffic and errors. **Switch port finder** reads the switch's own
+LLDP / CDP announcement to tell you which switch, port and VLAN this cable is
+on (Windows: needs Npcap). **What is using the network?** lists programs with
+their connections and, after a short measurement, their download / upload
+rates. Small one-off tools: **port checker** (is TCP/UDP port X open on host Y?),
 **certificate checker** (who issued a site's certificate, when it expires,
 whether it is trusted), **subnet calculator**, and **who owns this address
 or domain** (the registries' RDAP service).

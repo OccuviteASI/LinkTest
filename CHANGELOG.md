@@ -3,6 +3,23 @@
 All notable changes to LinkTest. The version number is defined once, in
 `linktest.py` (`VERSION`), and read by the UI and `build.py`.
 
+## 0.20.0 - 2026-12-06
+
+The last two tools from the list, both in the Toolbox.
+
+- **Which switch port am I plugged into?** Listens for the announcement
+  managed switches send on every cable (LLDP, or CDP on Cisco) and shows the
+  switch's name, the port, the VLAN (and voice VLAN), the switch's address
+  and model. It stops as soon as it hears one (up to 70 seconds). Needs a
+  wired connection; on Windows it needs the free Npcap driver, because the
+  built-in capture cannot see these frames. Packet capture also recognises
+  LLDP / CDP frames now.
+- **What is using the network?** Lists every program with a network
+  connection, who it is talking to and which ports it is waiting on.
+  "Measure traffic" records for 10 to 60 seconds and adds each program's
+  download and upload rate (uses the packet recorder, so Windows may ask for
+  permission). Windows and Linux.
+
 ## 0.19.0 - 2026-12-06
 
 Three more tools in the Toolbox.

@@ -29,15 +29,17 @@ from urllib.parse import parse_qs, urlparse
 import iperf_runner as ir
 import routes
 import inettools
+import neighbors
+import procnet
 import scanlog
 import toolbox
 import nettools as nt
 import pcaptool as pc
 import wifiscan as ws
 
-FEATURE_MODULES = (inettools, scanlog, toolbox)   # imported for the API routes they register
+FEATURE_MODULES = (inettools, neighbors, procnet, scanlog, toolbox)   # imported for the API routes they register
 APP_NAME = "LinkTest"
-VERSION = "0.19.0"
+VERSION = "0.20.0"
 IS_WIN = os.name == "nt"
 IS_LINUX = sys.platform.startswith("linux")
 IS_MAC = sys.platform == "darwin"
@@ -216,6 +218,8 @@ class App:
         self.wifi = ws.WifiScanner(self.vendors)
         self.inet = inettools.InternetSpeed(self.state_dir, self.settings)
         self.quality = toolbox.LinkQuality(self.pinger)
+        self.switchport = neighbors.SwitchPortFinder(self)
+        self.progtraffic = procnet.ProgramTraffic(self)
         self.scanlog = scanlog.ScanLog(self.state_dir)
         self.scanner.on_done = self.scanlog.record
 

@@ -820,6 +820,36 @@
     </div>
   </section>
 
+  <section class="card" data-collapse="tb.switch">
+    <div class="row between wrap"><h2>Which switch port am I plugged into?</h2><span class="hint csum">Switch port finder</span></div>
+    <div class="cbody">
+      <p class="hint">Managed switches announce their name and port number on every cable about twice a minute (LLDP, or CDP on Cisco). LinkTest listens for up to 70 seconds and tells you which switch and port this computer is on, and the VLAN, without tracing the cable. Needs a wired connection, and on Windows the free Npcap driver.</p>
+      <div class="row wrap">
+        <select id="tbSwIface" style="flex:1;min-width:240px"></select>
+        <button id="tbSwGo" class="btn primary">Listen</button>
+      </div>
+      <div id="tbSwError" class="error hidden"></div>
+      <div class="progress hidden" id="tbSwProgress"><div class="bar" id="tbSwBar"></div><span class="msg" id="tbSwMsg"></span></div>
+      <div id="tbSwOut" style="margin-top:10px"></div>
+    </div>
+  </section>
+
+  <section class="card" data-collapse="tb.progs">
+    <div class="row between wrap"><h2>What is using the network?</h2><span class="hint csum">Connections and traffic by program</span></div>
+    <div class="cbody">
+      <p class="hint">Every program on this computer that has a network connection open, and who it is talking to. "Measure traffic" watches the network for a few seconds and adds how much each program is downloading and uploading right now (this uses the packet recorder, so Windows may ask for permission).</p>
+      <div class="row wrap">
+        <button id="tbProgRefresh" class="btn small">Refresh</button>
+        <select id="tbProgSecs" style="width:auto"><option value="10">for 10 seconds</option><option value="15" selected>for 15 seconds</option><option value="30">for 30 seconds</option><option value="60">for 1 minute</option></select>
+        <button id="tbProgGo" class="btn primary">Measure traffic</button>
+      </div>
+      <div id="tbProgError" class="error hidden"></div>
+      <div class="progress hidden" id="tbProgProgress"><div class="bar" id="tbProgBar"></div><span class="msg" id="tbProgMsg"></span></div>
+      <div id="tbProgNote" class="hint" style="margin-top:8px"></div>
+      <div class="table-wrap" style="max-height:520px;overflow:auto"><table class="table" id="tbProgTable"><thead><tr><th>Program</th><th>Download</th><th>Upload</th><th>Connections</th><th>Talking to</th><th>Waiting for connections on</th></tr></thead><tbody></tbody></table></div>
+    </div>
+  </section>
+
   <section class="card" data-collapse="tb.cert">
     <div class="row between wrap"><h2>Check a site's certificate</h2><span class="hint csum">Certificate checker</span></div>
     <div class="cbody">
@@ -952,6 +982,8 @@
   <p><b>Wake a computer:</b> only works for computers on a cable with Wake-on-LAN switched on; LinkTest sends the signal but cannot tell whether the computer woke, so watch it with the Ping monitor. <b>Who hands out addresses:</b> a healthy network has exactly one DHCP server. <b>What changed since the last scan</b> (Scan tab): scan the same range again and LinkTest lists new devices, missing ones and changes; a changed hardware address means a different device took over that address.</p>
 
   <p><b>Link quality:</b> calls need a steady stream more than raw speed; a score of 4 or more is excellent, under 3.5 people start to notice. Test your router first (that checks the Wi-Fi or cable), then something further away. <b>MTU test:</b> 1500 is normal; a smaller number is not a fault by itself, but if LinkTest warns that big packets disappear, lowering the MTU on the VPN usually cures stalled transfers. <b>SNMP viewer:</b> ports with error counts that keep climbing usually have a bad cable or a speed mismatch.</p>
+
+  <p><b>Switch port finder:</b> answers "which socket in the comms room is this?" without tracing a cable. Cheap unmanaged switches never announce themselves, and Wi-Fi has no switch port. <b>What is using the network:</b> the list is instant; the download / upload figures need "Measure traffic", which records for a few seconds. "Unknown" traffic came from connections too brief to match to a program.</p>
 
   <h3>Words you may see</h3>
   <dl class="glossary">

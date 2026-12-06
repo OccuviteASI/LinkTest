@@ -405,7 +405,97 @@ function snmpAuto() {
   if ($('#tbSnmpAuto').checked) SN.timer = setInterval(() => { if (T.tab === 'toolbox' && !document.hidden) tbSnmp(true); }, 5000);
 }
 
+/* ------------------------------------------------------------------------ */
+/* Toolbox: switch port finder, traffic by program                          */
+/* ------------------------------------------------------------------------ */
+const SW = { timer: null, loaded: false };
+
+function swNeighbor(n) {
+  const rows = [['Switch', n.systemName || n.chassisId], ['Port', n.portDescription && n.portId && !n.portDescription.includes(n.portId) ? `${n.portId} (${n.portDescription})` : (n.portDescription || n.portId)],
+    ['VLAN', n.vlan ? n.vlan + (n.vlanNames && n.vlanNames[n.vlan] ? ` (${n.vlanNames[n.vlan]})` : '') : null], ['Voice VLAN', n.voiceVlan],
+    ['Switch address', n.managementAddress, true], ['Model / software', n.platform ? `${n.platform}${n.systemDescription ? ', ' + n.systemDescription : ''}` : n.systemDescription],
+    ['It is a', (n.capabilities || []).join(', ')], ['Switch hardware address', n.chassisId && n.chassisId.includes(':') ? n.chassisId : n.sourceMac, true], ['Heard through', n.protocol]];
+  return `<div class="tb-note good" style="margin-top:8px"><b>${esc(n.summary)}</b></div><div class="kv">${kvHtml(rows)}</div>`;
+}
+
+async function swPoll(first) {
+  const st = await api('/api/tool/switchport' + (first ? '?ifaces=1' : ''));
+  if (st.error) return;
+  if (st.interfaces) {
+    $('#tbSwIface').innerHTML = st.interfaces.map(i => `<option value="${esc(i.id)}"${i.primary ? ' selected' : ''}>${esc(i.label)}</option>`).join('') || '<option value="">No network connection found</option>';
+  }
+  const run = st.running;
+  $('#tbSwGo').textContent = run ? 'Stop' : 'Listen'; $('#tbSwGo').classList.toggle('stop', run);
+  $('#tbSwProgress').classList.toggle('hidden', !run);
+  if (run) {
+    $('#tbSwBar').style.width = Math.min(100, Math.round(100 * st.elapsed / st.listenFor)) + '%';
+    $('#tbSwMsg').textContent = st.helperState === 'starting' && st.elapsed < 4 ? (st.message || 'Starting…') : `Listening on ${st.iface}… ${st.elapsed} of up to ${st.listenFor} s`;
+    $('#tbSwOut').innerHTML = (st.neighbors || []).map(swNeighbor).join('');
+    if (!SW.timer) SW.timer = setInterval(() => swPoll(false), 1500);
+  } else {
+    if (SW.timer) { clearInterval(SW.timer); SW.timer = null; }
+    const r = st.result;
+    if (r) {
+      tbError('#tbSwError', r.error || '');
+      $('#tbSwOut').innerHTML = r.neighbors.length ? r.neighbors.map(swNeighbor).join('') :
+        (r.error ? '' : `<div class="tb-note warn"><b>No switch announced itself</b><span>${esc(r.text || '')}</span></div>`);
+    }
+  }
+}
+
+async function tbSwitch() {
+  tbError('#tbSwError', '');
+  const running = $('#tbSwGo').classList.contains('stop');
+  const r = await api(running ? '/api/tool/switchport/stop' : '/api/tool/switchport/start', { iface: $('#tbSwIface').value });
+  if (r.error) { tbError('#tbSwError', r.error); return; }
+  $('#tbSwOut').innerHTML = '';
+  swPoll(false);
+}
+
+const PG = { timer: null };
+function progRender(d) {
+  const tr = d.traffic || {}, res = tr.result, run = tr.running;
+  $('#tbProgGo').textContent = run ? 'Stop' : 'Measure traffic'; $('#tbProgGo').classList.toggle('stop', !!run);
+  $('#tbProgProgress').classList.toggle('hidden', !run);
+  if (run) {
+    $('#tbProgBar').style.width = Math.min(100, Math.round(100 * tr.elapsed / tr.seconds)) + '%';
+    $('#tbProgMsg').textContent = tr.helperState === 'starting' && tr.elapsed < 4 ? (tr.message || 'Starting…') : `Measuring… ${Math.round(tr.elapsed)} of ${tr.seconds} s`;
+  }
+  if (!d.supported) { $('#tbProgNote').textContent = d.note || ''; $('#tbProgTable tbody').innerHTML = ''; $('#tbProgGo').disabled = true; return; }
+  tbError('#tbProgError', (res && res.error) || '');
+  const traffic = new Map(((res && res.programs) || []).map(p => [p.name, p]));
+  const rows = d.programs.map(p => ({ ...p, t: traffic.get(p.name) }));
+  for (const [name, t] of traffic) if (!d.programs.some(p => p.name === name)) rows.push({ name, pids: [], connections: 0, peers: [], listening: [], peerCount: 0, t });
+  rows.sort((a, b) => ((b.t ? b.t.down + b.t.up : -1) - (a.t ? a.t.down + a.t.up : -1)) || (b.connections - a.connections));
+  $('#tbProgNote').textContent = res && !res.error ? (res.text || `Measured ${res.iface ? 'on ' + res.iface + ' ' : ''}for ${res.seconds} s at ${tbWhen(res.ts)}: ${fmtBytes(res.down)} down and ${fmtBytes(res.up)} up in total. Rates are the average over that time.`) :
+    'Press "Measure traffic" to see how much each program is moving. The list below shows who is connected to what right now.';
+  $('#tbProgTable tbody').innerHTML = rows.map(p => {
+    const peers = (p.t && p.t.peers.length ? p.t.peers.map(x => `${esc(x.ip)} <span class="soft">${fmtBytes(x.bytes)}</span>`) : p.peers.map(x => esc(x.ip) + (x.count > 1 ? ` <span class="soft">×${x.count}</span>` : '')));
+    return `<tr class="${p.t || p.connections ? '' : 'dim'}"><td>${esc(p.name)}${p.pids.length ? `<span class="sub">process ${p.pids.slice(0, 4).join(', ')}${p.pids.length > 4 ? '…' : ''}</span>` : ''}</td>` +
+      `<td>${p.t ? tbBps(p.t.downBps) : ''}</td><td>${p.t ? tbBps(p.t.upBps) : ''}</td><td>${p.connections || ''}${p.localOnly ? `<span class="sub">${p.localOnly} to this computer</span>` : ''}</td>` +
+      `<td class="mono">${peers.join('<br>')}${p.peerCount > p.peers.length && !(p.t && p.t.peers.length) ? `<span class="sub">and ${p.peerCount - p.peers.length} more</span>` : ''}</td><td class="mono">${p.listening.map(esc).join(', ')}</td></tr>`;
+  }).join('') || '<tr class="dim"><td colspan="6">No program has a network connection open.</td></tr>';
+}
+async function progLoad() {
+  const d = await api('/api/tool/programs');
+  if (d.error) { tbError('#tbProgError', d.error); return; }
+  progRender(d);
+  const run = d.traffic && d.traffic.running;
+  if (run && !PG.timer) PG.timer = setInterval(progLoad, 1000);
+  if (!run && PG.timer) { clearInterval(PG.timer); PG.timer = null; }
+}
+async function tbProgMeasure() {
+  tbError('#tbProgError', '');
+  const running = $('#tbProgGo').classList.contains('stop');
+  const r = await api(running ? '/api/tool/programs/stop' : '/api/tool/programs/measure', { seconds: +$('#tbProgSecs').value });
+  if (r.error) { tbError('#tbProgError', r.error); return; }
+  progLoad();
+}
+
 function wireStageD() {
+  $('#tbSwGo').onclick = tbSwitch;
+  $('#tbProgRefresh').onclick = progLoad;
+  $('#tbProgGo').onclick = tbProgMeasure;
   $('#tbQualGo').onclick = tbQual;
   $('#tbMtuGo').onclick = tbMtu;
   $('#tbSnmpGo').onclick = () => tbSnmp(false);
@@ -417,7 +507,7 @@ function wireStageD() {
 TAB_HOOKS.internet = () => { inetPoll(); connLoad(false); };
 TAB_HOOKS.scan = scanChangesLoad;
 TAB_HOOKS.toolbox = async () => {
-  qualPoll();
+  qualPoll(); progLoad(); swPoll(!SW.loaded); SW.loaded = true;
   if (TB.wolLoaded) return;
   TB.wolLoaded = true;
   const s = (await api('/api/settings')).settings || {};

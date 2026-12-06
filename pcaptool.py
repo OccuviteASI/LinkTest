@@ -460,6 +460,10 @@ class Dissector:
         if vlans:
             ctx["vlan"] = vlans[0]
         ctx["etype"] = etype
+        if etype == 0x88CC:                                   # a switch announcing itself (neighbors.py reads it)
+            ctx["l2"] = "LLDP"
+        elif dmac == b"\x01\x00\x0c\xcc\xcc\xcc" and data[off:off + 8] == b"\xaa\xaa\x03\x00\x00\x0c\x20\x00":
+            ctx["l2"] = "CDP"
         if etype == ETH_ARP:
             self._arp(data, off, ctx)
         elif etype == ETH_IPV4:
@@ -689,6 +693,9 @@ class Dissector:
             a = c["arp"]
             s.update(src=a["sip"], dst=a["tip"], proto="ARP")
             s["info"] = f"Who has {a['tip']}? Tell {a['sip']}" if a["op"] == 1 else f"{a['sip']} is at {a['smac']}" if a["op"] == 2 else f"ARP operation {a['op']}"
+        elif c.get("l2"):
+            s.update(proto=c["l2"], src=(c.get("eth") or {}).get("src", ""),
+                     info="A switch announcing itself: its name and the port this cable is plugged into")
         elif ip:
             s.update(src=ip["src"], dst=ip["dst"], proto="IPv4" if ip["ver"] == 4 else "IPv6")
             if c.get("fragment"):
@@ -847,7 +854,8 @@ def _port_note(port: int) -> str:
 # ----------------------------------------------------------------------------
 class SimpleFilter:
     PROTOS = {"any": "everything", "tcp": "TCP connections", "udp": "UDP messages", "icmp": "pings (ICMP)", "arp": "ARP",
-              "dns": "DNS lookups", "web": "web traffic (HTTP/HTTPS)"}
+              "dns": "DNS lookups", "web": "web traffic (HTTP/HTTPS)",
+              "lldp": "switch announcements (LLDP / CDP)"}
 
     def __init__(self, host: str = "", port=None, proto: str = "any"):
         self.host = (host or "").strip()
@@ -891,7 +899,8 @@ class SimpleFilter:
         if self.port:
             terms.append(f"port {self.port}")
         p = {"tcp": "tcp", "udp": "udp", "icmp": "(icmp or icmp6)", "arp": "arp", "dns": "(port 53 or port 5353)",
-             "web": "(tcp port 80 or tcp port 443 or udp port 443 or tcp port 8080 or tcp port 8443)"}.get(self.proto)
+             "web": "(tcp port 80 or tcp port 443 or udp port 443 or tcp port 8080 or tcp port 8443)",
+             "lldp": "(ether proto 0x88cc or ether dst 01:00:0c:cc:cc:cc)"}.get(self.proto)
         if p:
             terms.append(p)
         return " and ".join(terms)
@@ -917,6 +926,8 @@ class SimpleFilter:
             return b == "dns"
         if pr == "web":
             return b == "web"
+        if pr == "lldp":
+            return s.get("proto") in ("LLDP", "CDP")
         return True
 
 
