@@ -3,6 +3,16 @@
 All notable changes to LinkTest. The version number is defined once, in
 `linktest.py` (`VERSION`), and read by the UI and `build.py`.
 
+## 0.16.2 - 2026-12-06
+
+- **Security fix.** While LinkTest was running, a web page open in any
+  browser on the same PC could send it commands: change its settings
+  (including the iperf3 program path, which made LinkTest run a file of the
+  page's choosing), start scans or tests, and read results. LinkTest's local
+  server now refuses every request that does not come from its own page:
+  the Host must be this PC, and a foreign Origin or a cross-site request is
+  rejected. Nothing changes in normal use.
+
 ## 0.16.1 - 2026-12-03
 
 - Every GitHub release now also has **LinkTest-win64.zip** (LinkTest.exe

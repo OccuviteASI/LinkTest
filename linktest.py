@@ -32,7 +32,7 @@ import pcaptool as pc
 import wifiscan as ws
 
 APP_NAME = "LinkTest"
-VERSION = "0.16.1"
+VERSION = "0.16.2"
 IS_WIN = os.name == "nt"
 IS_LINUX = sys.platform.startswith("linux")
 IS_MAC = sys.platform == "darwin"
@@ -617,12 +617,32 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def _same_origin(self) -> bool:
-        """Browsers send Origin on cross-site POSTs; refuse those for update / quit."""
+        """Browsers send Origin on cross-site requests; only LinkTest's own page may call the API."""
         origin = self.headers.get("Origin")
         if not origin:
             return True
         port = self.server.server_address[1]
         return origin in (f"http://127.0.0.1:{port}", f"http://localhost:{port}")
+
+    def _api_allowed(self) -> bool:
+        """Every /api/ request must come from LinkTest's own page (or a local program such as a
+        second LinkTest asking for a window). Without this any website open in a browser on this
+        PC could drive LinkTest: the server parses a JSON body whatever its Content-Type, so a
+        cross-site form-style POST needs no CORS preflight.
+
+        - Host must be this server (stops DNS rebinding, where a foreign name points at 127.0.0.1)
+        - Origin, when sent, must be this server (browsers send it on cross-site POSTs and fetches)
+        - Sec-Fetch-Site, when sent, must not be cross-site (covers <img>/<script> style GETs)
+        """
+        host = (self.headers.get("Host") or "").rsplit(":", 1)[0].strip("[]")
+        if host not in ("127.0.0.1", "localhost", "::1"):
+            return False
+        if not self._same_origin():
+            return False
+        return (self.headers.get("Sec-Fetch-Site") or "").lower() != "cross-site"
+
+    def _refuse(self):
+        return self._json({"error": "Refused: this request did not come from LinkTest itself."}, 403)
 
     def _update_status(self) -> dict:
         app = self.app
@@ -661,6 +681,8 @@ class Handler(BaseHTTPRequestHandler):
         q = parse_qs(u.query)
         p = u.path
         app = self.app
+        if p.startswith("/api/") and not self._api_allowed():
+            return self._refuse()
         if p == "/" or p == "/index.html":
             return self._static("index.html")
         if p.startswith("/ui/"):
@@ -798,6 +820,8 @@ class Handler(BaseHTTPRequestHandler):
         p = urlparse(self.path).path
         app = self.app
         body = self._body()
+        if not self._api_allowed():
+            return self._refuse()
         try:
             if p == "/api/heartbeat":
                 app.heartbeat()

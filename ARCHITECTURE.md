@@ -70,8 +70,10 @@ and no window has asked yet; the UI then shows the Update now / Skip for now
 dialog and posts `/api/update/prompted`. The restarted exe gets `clean_env()`
 plus `PYINSTALLER_RESET_ENVIRONMENT=1`: a frozen LinkTest's `_PYI_*` and
 `LD_LIBRARY_PATH` point at its own unpack folder, and a LinkTest started with
-them refuses to run ("Security validation failure"). `/api/update/start` and
-`/api/quit` refuse requests with a foreign `Origin`. `build.py` bundles
+them refuses to run ("Security validation failure"). Every `/api/` request passes `Handler._api_allowed()` (Host is this PC, Origin
+if sent is this server, not `Sec-Fetch-Site: cross-site`), because the server
+parses JSON bodies whatever their Content-Type, so a website's form-style
+POST would otherwise need no preflight. `build.py` bundles
 `build_info.json` (version, commit, branch) shown in Settings.
 
 ## 2. Modules
