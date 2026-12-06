@@ -88,7 +88,7 @@ class EventLog:
 # ----------------------------------------------------------------------------
 @dataclass
 class PingResult:
-    status: str                 # ok | timeout | ttl_expired | unreachable | error | no_backend
+    status: str                 # ok | timeout | ttl_expired | unreachable | too_big | error | no_backend
     rtt_ms: float | None = None
     responder: str | None = None
     ttl: int | None = None
@@ -159,11 +159,13 @@ class WinIcmpPinger:
             self._tls.h = h
         return h
 
-    def ping(self, ip: str, timeout_ms: int = 1000, ttl: int = 128, size: int = 32) -> PingResult:
+    def ping(self, ip: str, timeout_ms: int = 1000, ttl: int = 128, size: int = 32, df: bool = False) -> PingResult:
+        """df: set "don't fragment" and allow big payloads (the MTU test); a packet that does not
+        fit then comes back as status too_big instead of being split up."""
         ct = self.ct
-        payload = (b"LinkTest" * 8)[:max(1, min(size, 1400))]
+        payload = (b"LinkTest" * (1 + size // 8))[:max(1, min(size, 9000 if df else 1400))]
         dest = struct.unpack("<I", socket.inet_aton(ip))[0]
-        opt = self.OPT(ttl, 0, 0, 0, None)
+        opt = self.OPT(ttl, 0, 0x02 if df else 0, 0, None)       # IP_FLAG_DF
         n = ct.sizeof(self.REPLY) + len(payload) + 8
         buf = ct.create_string_buffer(n)
         t0 = time.perf_counter()
@@ -178,6 +180,8 @@ class WinIcmpPinger:
             return PingResult("ttl_expired", dt, responder)
         if status == 11010:
             return PingResult("timeout", None, None)
+        if status == 11009:                                       # IP_PACKET_TOO_BIG
+            return PingResult("too_big", dt, responder)
         if status in (11002, 11003, 11004, 11005):
             return PingResult("unreachable", dt, responder, detail=f"status {status}")
         return PingResult("error", None, None, detail=f"status {status}")
@@ -205,11 +209,11 @@ class LinuxDgramPinger:
             s = (s & 0xFFFF) + (s >> 16)
         return (~s) & 0xFFFF
 
-    def ping(self, ip: str, timeout_ms: int = 1000, ttl: int = 64, size: int = 32) -> PingResult:
+    def ping(self, ip: str, timeout_ms: int = 1000, ttl: int = 64, size: int = 32, df: bool = False) -> PingResult:
         with self._lock:
             self._seq = (self._seq + 1) & 0xFFFF
             seq = self._seq
-        token = os.urandom(4) + (b"LinkTest" * 8)[:max(4, min(size, 1400)) - 4]
+        token = os.urandom(4) + (b"LinkTest" * (1 + size // 8))[:max(4, min(size, 9000 if df else 1400)) - 4]
         try:
             s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_ICMP)
         except PermissionError:
@@ -217,18 +221,25 @@ class LinuxDgramPinger:
         try:
             s.setsockopt(socket.SOL_IP, socket.IP_TTL, ttl)
             s.setsockopt(socket.SOL_IP, self.IP_RECVERR, 1)
+            if df:
+                s.setsockopt(socket.SOL_IP, 10, 2)          # IP_MTU_DISCOVER = IP_PMTUDISC_DO: never fragment
             hdr = struct.pack("!BBHHH", 8, 0, 0, 0, seq)
             pkt = struct.pack("!BBHHH", 8, 0, self._csum(hdr + token), 0, seq) + token
             deadline = time.perf_counter() + timeout_ms / 1000
             t0 = time.perf_counter()
-            s.sendto(pkt, (ip, 0))
+            try:
+                s.sendto(pkt, (ip, 0))
+            except OSError as e:
+                if e.errno == 90:                            # EMSGSIZE: bigger than this computer's own MTU
+                    return PingResult("too_big", 0.0, None, detail="local")
+                raise
             while True:
                 remaining = deadline - time.perf_counter()
                 if remaining <= 0:
                     return PingResult("timeout")
                 s.settimeout(remaining)
                 try:
-                    data, addr = s.recvfrom(1500)
+                    data, addr = s.recvfrom(9200)
                 except socket.timeout:
                     return PingResult("timeout")
                 except OSError:
@@ -245,6 +256,8 @@ class LinuxDgramPinger:
                                 offender = socket.inet_ntoa(cd[20:24])
                             if origin == 2 and etype == 11:
                                 return PingResult("ttl_expired", rtt, offender)
+                            if (origin == 2 and etype == 3 and ecode == 4) or _errno == 90:   # fragmentation needed
+                                return PingResult("too_big", rtt, offender)
                             if origin == 2 and etype == 3:
                                 return PingResult("unreachable", rtt, offender, detail=f"code {ecode}")
                     return PingResult("error", None, None, detail="socket error")
@@ -269,15 +282,20 @@ class LinuxPingCliPinger:
         if not self.exe:
             raise RuntimeError("no ping binary")
 
+    DF_ARGS = ["-M", "do"]              # iputils: never fragment
+
     def _args(self, ip: str, timeout_ms: int, ttl: int, size: int, secs: int) -> list[str]:
         # iputils ping: -W = seconds to wait, -t = TTL
         return [self.exe, "-n", "-c", "1", "-W", str(secs), "-t", str(ttl), "-s", str(max(8, size)), ip]
 
-    def ping(self, ip: str, timeout_ms: int = 1000, ttl: int = 64, size: int = 32) -> PingResult:
+    def ping(self, ip: str, timeout_ms: int = 1000, ttl: int = 64, size: int = 32, df: bool = False) -> PingResult:
         secs = max(1, int(-(-timeout_ms // 1000)))
         env = dict(os.environ, LC_ALL="C")
         t0 = time.perf_counter()
-        r = _run(self._args(ip, timeout_ms, ttl, size, secs), timeout=secs + 4, env=env)
+        args = self._args(ip, timeout_ms, ttl, size, secs)
+        if df:
+            args[1:1] = self.DF_ARGS
+        r = _run(args, timeout=secs + 4, env=env)
         dt = (time.perf_counter() - t0) * 1000
         if r is None:
             return PingResult("error", detail="ping did not run")
@@ -289,6 +307,9 @@ class LinuxPingCliPinger:
         m = self._RE_TTL.search(out)
         if m:
             return PingResult("ttl_expired", dt, m.group(1))
+        if df and re.search(r"[Ff]rag(mentation)? needed|[Mm]essage too long|mtu ?=", out):
+            who = re.search(r"^From (\d+\.\d+\.\d+\.\d+)[ :].*[Ff]rag", out, re.M)
+            return PingResult("too_big", dt, who.group(1) if who else None)
         if "Destination Host Unreachable" in out or "Destination Net Unreachable" in out:
             return PingResult("unreachable", dt, None)
         if r.returncode == 2:
@@ -299,6 +320,7 @@ class LinuxPingCliPinger:
 class MacPingCliPinger(LinuxPingCliPinger):
     """macOS/BSD ping: -W is milliseconds per reply, -m is the TTL, -t an overall deadline (s)."""
     name = "ping-cli"
+    DF_ARGS = ["-D"]
     _RE_TTL = re.compile(r"^\d+ bytes from (\S+?):? Time to live exceeded", re.M)
 
     def _args(self, ip: str, timeout_ms: int, ttl: int, size: int, secs: int) -> list[str]:

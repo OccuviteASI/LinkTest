@@ -3,6 +3,22 @@
 All notable changes to LinkTest. The version number is defined once, in
 `linktest.py` (`VERSION`), and read by the UI and `build.py`.
 
+## 0.19.0 - 2026-12-06
+
+Three more tools in the Toolbox.
+
+- **Is this link good enough for calls?** Sends a steady stream of small
+  pings like a voice call and reports lost packets, delay, jitter, the
+  longest gap and answers that arrived out of order, with a call-quality
+  score (out of 4.5) and a plain verdict.
+- **Largest packet that fits (MTU)**: finds the biggest packet that reaches
+  another device without being split, says what that size usually means
+  (PPPoE, VPN, WireGuard, jumbo frames…), names the router that reports the
+  limit, and warns about "black holes" where big packets silently vanish.
+- **Look inside a switch or router** (SNMP v2c): device name, description,
+  location, uptime, and every port with link state, speed, current traffic,
+  totals and error / drop counts; optional refresh every 5 seconds.
+
 ## 0.18.0 - 2026-12-06
 
 Four more tools.

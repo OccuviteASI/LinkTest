@@ -770,6 +770,56 @@
     </div>
   </section>
 
+  <section class="card" data-collapse="tb.quality">
+    <div class="row between wrap"><h2>Is this link good enough for calls?</h2><span class="hint csum">Link quality test</span></div>
+    <div class="cbody">
+      <p class="hint">Sends a steady stream of small pings, like a voice call does, and measures what calls suffer from: lost packets, delay, and how much the delay jumps around (jitter). Test towards the other office, your VPN's far end, or your router to check the Wi-Fi.</p>
+      <div class="row wrap">
+        <input id="tbQualHost" type="text" placeholder="Address or name to test towards, e.g. 192.168.1.1" spellcheck="false" autocomplete="off" style="flex:1;min-width:240px">
+        <select id="tbQualSecs" style="width:auto"><option value="15">for 15 seconds</option><option value="30">for 30 seconds</option><option value="60">for 1 minute</option><option value="120">for 2 minutes</option></select>
+        <button id="tbQualGo" class="btn primary">Start</button>
+      </div>
+      <div id="tbQualError" class="error hidden"></div>
+      <div class="progress hidden" id="tbQualProgress"><div class="bar" id="tbQualBar"></div><span class="msg" id="tbQualMsg"></span></div>
+      <div id="tbQualOut" class="hidden">
+        <div class="verdict" style="margin-top:14px"><div class="verdict-icon" id="tbQualIcon">✓</div><div><h2 id="tbQualHead"></h2><p id="tbQualText"></p></div></div>
+        <div class="tiles" id="tbQualTiles"></div>
+      </div>
+      <canvas id="tbQualChart" height="70" style="width:100%;margin-top:10px"></canvas>
+    </div>
+  </section>
+
+  <section class="card" data-collapse="tb.mtu">
+    <div class="row between wrap"><h2>Largest packet that fits (MTU)</h2><span class="hint csum">MTU test</span></div>
+    <div class="cbody">
+      <p class="hint">Finds the biggest packet that reaches another device without being split. A VPN or tunnel that makes it smaller than the usual 1500 bytes is a classic cause of pages that half load, stalled downloads and shares that hang. Takes a few seconds.</p>
+      <div class="row wrap">
+        <input id="tbMtuHost" type="text" placeholder="Address or name on the far side, e.g. a server behind the VPN" spellcheck="false" autocomplete="off" style="flex:1;min-width:260px">
+        <button id="tbMtuGo" class="btn primary">Test</button>
+      </div>
+      <div id="tbMtuError" class="error hidden"></div>
+      <div id="tbMtuNote" class="tb-note hidden" style="margin-top:10px"></div>
+      <div class="kv" id="tbMtuKv"></div>
+    </div>
+  </section>
+
+  <section class="card" data-collapse="tb.snmp">
+    <div class="row between wrap"><h2>Look inside a switch or router</h2><span class="hint csum">SNMP device viewer</span></div>
+    <div class="cbody">
+      <p class="hint">Reads a managed switch, router, access point or printer over SNMP: its name, how long it has been up, and every port with its link state, speed, traffic and error counts. SNMP (v2c) must be switched on in the device; the community is its read password, often "public".</p>
+      <div class="row wrap">
+        <input id="tbSnmpHost" type="text" placeholder="Device address, e.g. 192.168.1.2" spellcheck="false" autocomplete="off" style="flex:2;min-width:200px">
+        <input id="tbSnmpComm" type="text" placeholder="Community (public)" spellcheck="false" autocomplete="off" style="flex:1;min-width:140px">
+        <button id="tbSnmpGo" class="btn primary">Read</button>
+        <label class="hint"><input type="checkbox" id="tbSnmpAuto"> refresh every 5 seconds</label>
+      </div>
+      <div id="tbSnmpError" class="error hidden"></div>
+      <div class="kv" id="tbSnmpKv"></div>
+      <div class="row wrap hidden" id="tbSnmpBar" style="margin-top:6px"><label class="hint"><input type="checkbox" id="tbSnmpUpOnly"> only ports that are up</label><span class="hint" id="tbSnmpRates"></span></div>
+      <div class="table-wrap hidden" id="tbSnmpWrap" style="max-height:480px;overflow:auto"><table class="table" id="tbSnmpTable"><thead><tr><th>Port</th><th>Link</th><th>Speed</th><th>In</th><th>Out</th><th>Errors</th><th>Total in / out</th></tr></thead><tbody></tbody></table></div>
+    </div>
+  </section>
+
   <section class="card" data-collapse="tb.cert">
     <div class="row between wrap"><h2>Check a site's certificate</h2><span class="hint csum">Certificate checker</span></div>
     <div class="cbody">
@@ -900,6 +950,8 @@
   <p><b>Port checker:</b> "open" means a program answered; "closed" means the computer answered but nothing is listening; "no answer" usually means a firewall. <b>Certificate checker:</b> tells you whether a secure site's certificate is trusted and how long it has left. <b>Subnet calculator:</b> turns an address and its size (/24, or a mask like 255.255.255.0) into the range of addresses on that network. <b>Who owns:</b> the public registration behind an internet address or a domain name.</p>
 
   <p><b>Wake a computer:</b> only works for computers on a cable with Wake-on-LAN switched on; LinkTest sends the signal but cannot tell whether the computer woke, so watch it with the Ping monitor. <b>Who hands out addresses:</b> a healthy network has exactly one DHCP server. <b>What changed since the last scan</b> (Scan tab): scan the same range again and LinkTest lists new devices, missing ones and changes; a changed hardware address means a different device took over that address.</p>
+
+  <p><b>Link quality:</b> calls need a steady stream more than raw speed; a score of 4 or more is excellent, under 3.5 people start to notice. Test your router first (that checks the Wi-Fi or cable), then something further away. <b>MTU test:</b> 1500 is normal; a smaller number is not a fault by itself, but if LinkTest warns that big packets disappear, lowering the MTU on the VPN usually cures stalled transfers. <b>SNMP viewer:</b> ports with error counts that keep climbing usually have a bad cable or a speed mismatch.</p>
 
   <h3>Words you may see</h3>
   <dl class="glossary">

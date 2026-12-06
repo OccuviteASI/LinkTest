@@ -27,7 +27,7 @@ GET_ROUTES = [
     "/api/net/info", "/api/scan/events?since=0", "/api/scan/state", "/api/scan/csv", "/api/pings/targets",
     "/api/pings/samples?since=0", "/api/dns/servers", "/api/arp", "/api/wifi/state", "/api/wifi/history",
     "/api/wifi/csv", "/api/changelog", "/api/pcap/interfaces", "/api/pcap/status", "/api/pcap/list",
-    "/api/inet/state", "/api/conninfo?local=1",
+    "/api/inet/state", "/api/conninfo?local=1", "/api/tool/quality",
 ]
 # (path, body, expected status)
 POST_ROUTES = [
@@ -156,6 +156,17 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(self.srv.call("POST", "/api/inet/schedule", {"minutes": 60})[1]["scheduleMin"], 60)
         self.assertEqual(self.srv.call("POST", "/api/inet/schedule", {"minutes": 0})[1]["scheduleMin"], 0)
 
+    def test_quality_score_and_mtu_input(self):
+        sys.path.insert(0, ROOT)
+        import toolbox
+        good, poor = toolbox.quality_score(20, 2, 0)[1], toolbox.quality_score(200, 40, 5)[1]
+        self.assertGreater(good, 4.2)
+        self.assertLess(poor, 3.5)
+        lossy = [(i / 20, None if i % 10 == 0 else 30.0) for i in range(200)]
+        self.assertEqual(toolbox.LinkQuality._summarise("x", "x", lossy, 20, False)["lossPct"], 10.0)
+        self.assertEqual(self.srv.call("POST", "/api/tool/mtu", {"host": ""})[0], 400)
+        self.assertEqual(self.srv.call("POST", "/api/tool/snmp", {"host": ""})[0], 400)
+
     def test_scan_change_log(self):
         sys.path.insert(0, ROOT)
         import scanlog
@@ -166,6 +177,17 @@ class ApiTests(unittest.TestCase):
         d = scanlog.diff(old, new)
         self.assertEqual(([x["ip"] for x in d["new"]], [x["ip"] for x in d["gone"]]), (["10.0.0.20"], ["10.0.0.9"]))
         self.assertEqual(len(d["changed"][0]["what"]), 2)
+
+    def test_scripts_share_no_top_level_names(self):
+        """The page's scripts share one global scope: a name declared twice stops the later file from loading."""
+        import re
+        seen = {}
+        for name in ("app.js", "tools.js", "toolbox.js"):
+            with open(os.path.join(ROOT, "ui", name), encoding="utf-8") as f:
+                src = f.read()
+            for ident in re.findall(r"^(?:const|let|var|function|async function)\s+([A-Za-z_$][\w$]*)", src, re.M):
+                self.assertNotIn(ident, seen, f"{ident} is declared in both {seen.get(ident)} and {name}")
+                seen[ident] = name
 
     def test_page_and_assets(self):
         for path in ("/", "/ui/app.js", "/ui/tools.js", "/ui/toolbox.js", "/ui/style.css"):

@@ -127,7 +127,11 @@ while LinkTest is open, to chart the speed over the day.
 
 **Wake a computer** (Wake-on-LAN, also from a scanned device's Wake button)
 and **Who hands out addresses here?** (lists every DHCP server that answers;
-more than one is usually a rogue router). Small one-off tools: **port checker** (is TCP/UDP port X open on host Y?),
+more than one is usually a rogue router). **Link quality** rates a path for
+voice and video calls (loss, delay, jitter, score); **MTU test** finds the
+largest packet that crosses a path unfragmented (VPN and tunnel trouble);
+**SNMP device viewer** shows a switch's or router's ports with link state,
+speed, traffic and errors. Small one-off tools: **port checker** (is TCP/UDP port X open on host Y?),
 **certificate checker** (who issued a site's certificate, when it expires,
 whether it is trusted), **subnet calculator**, and **who owns this address
 or domain** (the registries' RDAP service).

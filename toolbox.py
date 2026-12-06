@@ -13,6 +13,7 @@ import ipaddress
 import socket
 import ssl
 import sys
+import threading
 import time
 
 import nettools as nt
@@ -363,6 +364,330 @@ def conn_info(app, with_public: bool = True) -> dict:
 
 
 # ----------------------------------------------------------------------------
+# MTU / largest packet test
+# ----------------------------------------------------------------------------
+MTU_KNOWN = {1500: "the standard for Ethernet and most internet connections",
+             1492: "typical of PPPoE (many DSL and some fibre connections)",
+             1480: "typical of a tunnel (6in4, IP-in-IP)", 1476: "typical of a GRE tunnel",
+             1472: "typical of some tunnels", 1460: "typical of some cloud networks",
+             1450: "typical of VXLAN / container networks", 1420: "typical of WireGuard",
+             1400: "typical of a VPN", 1380: "typical of some VPNs", 1280: "the IPv6 minimum; a tunnel or VPN is squeezing the path",
+             9000: "jumbo frames, used on some storage and server networks"}
+
+
+def mtu_test(pinger, host: str, progress=None) -> dict:
+    """Largest packet that reaches `host` without being split (path MTU), by pinging with
+    "don't fragment" set and searching for the biggest size that still gets an answer."""
+    if pinger is None:
+        raise RuntimeError("Ping is not available on this computer, so the packet size cannot be tested.")
+    host = str(host or "").strip()
+    if not host:
+        raise ValueError("Type an address or a name to test towards, for example the far end of your VPN.")
+    try:
+        ip = nt.resolve4(host)
+    except ValueError as e:
+        raise ValueError(str(e)) from None
+    base = pinger.ping(ip, 1500, 64, 32)
+    if base.status == "no_backend":
+        raise RuntimeError("Ping is not permitted for this user on this computer.")
+    if base.status != "ok":
+        raise RuntimeError(f"{host} does not answer pings at all, so there is nothing to measure against. "
+                           "Pick a device on the far side that answers (a server or the router there).")
+    probes = []
+
+    def fits(payload: int) -> tuple[bool, str, str | None]:
+        """(fits, why, who said no). Two tries, because a lost packet looks like 'too big'."""
+        last = None
+        for _ in range(2):
+            r = pinger.ping(ip, 1200, 64, payload, df=True)
+            last = r
+            if r.status == "ok":
+                break
+            if r.status == "too_big":
+                break
+        ok = last.status == "ok"
+        probes.append({"mtu": payload + 28, "ok": ok, "status": last.status})
+        if progress:
+            progress(len(probes))
+        return ok, last.status, last.responder
+
+    ok, status, who0 = fits(1472)
+    silent = status == "timeout"   # big packets vanish without a "too big" message (a black hole)
+    reporter = who0 if status == "too_big" else None
+    if ok:
+        best, hi = 1472, None
+        ok2, st2, _w = fits(1473)
+        if ok2:                               # more than 1500 fits: look for jumbo frames
+            lo, hi = 1473, 8973
+            okj, _s, _w = fits(8972)
+            if okj:
+                best = 8972
+            else:
+                while hi - lo > 1:
+                    mid = (lo + hi) // 2
+                    if fits(mid)[0]:
+                        lo = mid
+                    else:
+                        hi = mid
+                best = lo
+    else:
+        if status == "error":
+            raise RuntimeError("This computer could not send large test pings, so the packet size cannot be measured here.")
+        lo, hi = 548, 1472                    # 576-byte packets must always pass
+        if not fits(lo)[0]:
+            raise RuntimeError(f"{host} answers small pings but not 576-byte ones with \"don't fragment\" set; "
+                               "something on the way drops them, so the size cannot be measured.")
+        while hi - lo > 1:
+            mid = (lo + hi) // 2
+            okm, stm, who = fits(mid)
+            if okm:
+                lo = mid
+            else:
+                hi = mid
+                if stm == "too_big":
+                    reporter = who or reporter
+                elif stm == "timeout":
+                    silent = True
+        best = lo
+    mtu = best + 28
+    known = MTU_KNOWN.get(mtu)
+    if mtu >= 1500:
+        level = "good"
+        text = (f"Packets of up to {mtu} bytes reach {host} in one piece" + (f": {known}." if known else ".") +
+                (" Nothing on the way is shrinking them." if mtu == 1500 else ""))
+    else:
+        level = "warn"
+        text = (f"The largest packet that reaches {host} in one piece is {mtu} bytes, less than the usual 1500" +
+                (f" ({known})." if known else ". Something on the way (a VPN, tunnel or PPPoE link) takes up the difference."))
+        if silent and not reporter:
+            text += (" Bigger packets simply disappear instead of being reported back (a \"black hole\"): connections "
+                     "can stall on large transfers or pages that half load. Lowering the MTU on the VPN / adapter to "
+                     f"{mtu} (or the TCP MSS to {mtu - 40}) fixes that.")
+        elif reporter:
+            text += f" The router at {reporter} reports it, so most programs adapt by themselves."
+    return {"host": host, "ip": ip, "mtu": mtu, "payload": best, "mss": mtu - 40, "known": known, "level": level,
+            "text": text, "blackHole": bool(silent and not reporter), "reporter": reporter, "probes": probes}
+
+
+# ----------------------------------------------------------------------------
+# Link quality (calls / video): loss, delay, jitter over a stream of pings
+# ----------------------------------------------------------------------------
+def quality_score(avg: float, jitter: float, loss_pct: float) -> tuple[float, float]:
+    """(R-factor, MOS) from a simplified ITU E-model, as used to rate voice calls."""
+    eff = avg + 2 * jitter + 10
+    r = 93.2 - (eff / 40 if eff < 160 else (eff - 120) / 10) - 2.5 * loss_pct
+    r = max(0.0, min(100.0, r))
+    mos = 1 + 0.035 * r + 7e-6 * r * (r - 60) * (100 - r)
+    return round(r, 1), round(max(1.0, min(4.5, mos)), 2)
+
+
+class LinkQuality:
+    """One test at a time: `rate` pings a second for `seconds`, like a voice call's packet stream."""
+
+    def __init__(self, pinger):
+        self.pinger = pinger
+        self.lock = threading.Lock()
+        self.thread: threading.Thread | None = None
+        self.cancel = threading.Event()
+        self.live: dict = {"phase": "idle"}
+        self.last: dict | None = None
+
+    def running(self) -> bool:
+        return bool(self.thread and self.thread.is_alive())
+
+    def state(self) -> dict:
+        return {"running": self.running(), "live": dict(self.live), "last": self.last}
+
+    def start(self, host: str, seconds: float = 15, rate: int = 20) -> None:
+        if self.running():
+            raise RuntimeError("A test is already running.")
+        if self.pinger is None:
+            raise RuntimeError("Ping is not available on this computer.")
+        host = str(host or "").strip()
+        if not host:
+            raise ValueError("Type an address or a name to test towards.")
+        ip = nt.resolve4(host)
+        seconds = max(5.0, min(float(seconds or 15), 120.0))
+        rate = max(5, min(int(rate or 20), 50))
+        if getattr(self.pinger, "name", "") == "ping-cli":
+            rate = min(rate, 10)                 # one process per ping: keep it gentle
+        self.cancel.clear()
+        self.live = {"phase": "running", "host": host, "sent": 0, "received": 0, "progress": 0}
+        self.thread = threading.Thread(target=self._run, args=(host, ip, seconds, rate), name="link-quality", daemon=True)
+        self.thread.start()
+
+    def stop(self) -> None:
+        self.cancel.set()
+
+    def _run(self, host: str, ip: str, seconds: float, rate: int) -> None:
+        import concurrent.futures
+        total = int(seconds * rate)
+        results: list = [None] * total            # (sent at, rtt or None)
+        timeout_ms = 1000
+
+        def one(n: int):
+            t = time.perf_counter()
+            try:
+                r = self.pinger.ping(ip, timeout_ms, 64, 160)      # 160 bytes: about one voice packet
+                results[n] = (t, r.rtt_ms if r.status == "ok" else None)
+            except Exception:
+                results[n] = (t, None)
+
+        t0 = time.perf_counter()
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(64, rate * 2)) as pool:
+            for n in range(total):
+                if self.cancel.is_set():
+                    total = n
+                    break
+                due = t0 + n / rate
+                delay = due - time.perf_counter()
+                if delay > 0:
+                    time.sleep(delay)
+                pool.submit(one, n)
+                if n % max(1, rate // 4) == 0:
+                    done = [r for r in results[:n] if r is not None]
+                    got = [r[1] for r in done if r[1] is not None]
+                    self.live = {"phase": "running", "host": host, "sent": n + 1, "received": len(got),
+                                 "progress": round((n + 1) / max(1, int(seconds * rate)), 3),
+                                 "avg": round(sum(got[-rate:]) / len(got[-rate:]), 1) if got else None,
+                                 "recent": [round(x, 1) if x is not None else None for _t, x in done[-120:]]}
+        done = [r for r in results[:total] if r is not None]
+        self.last = self._summarise(host, ip, done, rate, self.cancel.is_set())
+        self.live = {"phase": "idle"}
+
+    @staticmethod
+    def _summarise(host: str, ip: str, done: list, rate: int, cancelled: bool) -> dict:
+        import statistics
+        sent = len(done)
+        rtts = [r for _t, r in done if r is not None]
+        out = {"host": host, "ip": ip, "ts": time.time(), "sent": sent, "received": len(rtts), "rate": rate,
+               "cancelled": cancelled, "series": [round(r, 1) if r is not None else None for _t, r in done][-1500:]}
+        if sent == 0:
+            out.update(level="bad", text="No pings were sent.")
+            return out
+        loss = 100.0 * (sent - len(rtts)) / sent
+        out["lossPct"] = round(loss, 2)
+        run = worst = 0
+        for _t, r in done:                        # longest run of pings lost in a row
+            run = run + 1 if r is None else 0
+            worst = max(worst, run)
+        out["worstGapMs"] = round(worst * 1000 / rate)
+        if not rtts:
+            out.update(level="bad", text=f"{host} did not answer any of the {sent} pings.")
+            return out
+        srt = sorted(rtts)
+        jitter = statistics.mean(abs(a - b) for a, b in zip(rtts, rtts[1:])) if len(rtts) > 1 else 0.0
+        arrivals = [(t + r / 1000) for t, r in done if r is not None]
+        late = sum(1 for a, b in zip(arrivals, arrivals[1:]) if b < a)       # answered out of order
+        out.update(avg=round(statistics.mean(rtts), 1), min=round(srt[0], 1), max=round(srt[-1], 1),
+                   p95=round(srt[int(0.95 * (len(srt) - 1))], 1), jitter=round(jitter, 1), outOfOrder=late)
+        r, mos = quality_score(out["avg"], out["jitter"], loss)
+        out.update(r=r, mos=mos)
+        if mos >= 4.0 and loss < 1:
+            level, text = "good", "Excellent for voice and video calls."
+        elif mos >= 3.6:
+            level, text = "good", "Good for calls; most people will not notice any problem."
+        elif mos >= 3.1:
+            level, text = "warn", "Usable for calls, but expect occasional choppy audio or frozen video."
+        else:
+            level, text = "bad", "Poor for calls: audio will break up and video will freeze."
+        if level == "good" and (loss >= 2 or jitter >= 30):     # the score is kinder than people's ears
+            level, text = "warn", "Usable for calls, but expect occasional choppy audio or frozen video."
+        why = []
+        if loss >= 1:
+            why.append(f"{loss:.1f}% of packets were lost" + (f", up to {out['worstGapMs']} ms in a row" if worst > 1 else ""))
+        if out["jitter"] >= 20:
+            why.append(f"the delay varies a lot (jitter {out['jitter']} ms)")
+        if out["avg"] >= 150:
+            why.append(f"the delay is long ({out['avg']} ms), so people talk over each other")
+        if late:
+            why.append(f"{late} answers arrived out of order")
+        out.update(level=level, text=text + (" " + "; ".join(why).capitalize() + "." if why else ""))
+        return out
+
+
+# ----------------------------------------------------------------------------
+# SNMP device viewer (switch / router interfaces)
+# ----------------------------------------------------------------------------
+_SNMP_PREV: dict = {}       # (host, community) -> (time, {ifIndex: (in octets, out octets)}) for rates between refreshes
+_IF = "1.3.6.1.2.1.2.2.1."
+_IFX = "1.3.6.1.2.1.31.1.1.1."
+
+
+def _snmp_int(v) -> int | None:
+    return int.from_bytes(v, "big") if isinstance(v, (bytes, bytearray)) and v else (0 if v == b"" else None)
+
+
+def _snmp_text(v) -> str:
+    return v.decode("utf-8", "replace").strip("\0 ").strip() if isinstance(v, (bytes, bytearray)) else ""
+
+
+def snmp_device(host: str, community: str = "public", timeout: float = 1.5) -> dict:
+    host = str(host or "").strip()
+    if not host:
+        raise ValueError("Type the address of a switch, router or other SNMP device.")
+    community = str(community or "public")
+    try:
+        ip = nt.resolve4(host)
+    except ValueError as e:
+        raise ValueError(str(e)) from None
+    c = nt.SnmpClient(ip, community, timeout)
+    name = c.get("1.3.6.1.2.1.1.5.0")
+    descr = c.get("1.3.6.1.2.1.1.1.0")
+    if name is None and descr is None:
+        raise RuntimeError(f"{host} did not answer SNMP with the community \"{community}\". Check that SNMP (v2c) is "
+                           "switched on in the device, that the community is right, and that it allows this computer.")
+    up = _snmp_int(c.get("1.3.6.1.2.1.1.3.0"))
+    cols: dict[str, dict[int, bytes]] = {}
+
+    def col(key: str, oid: str):
+        d = {}
+        for o, v in c.walk(oid, limit=4000):
+            try:
+                d[int(o.rsplit(".", 1)[1])] = v
+            except ValueError:
+                pass
+        cols[key] = d
+
+    for key, oid in (("descr", _IF + "2"), ("type", _IF + "3"), ("speed", _IF + "5"), ("mac", _IF + "6"), ("admin", _IF + "7"),
+                     ("oper", _IF + "8"), ("in", _IF + "10"), ("inDisc", _IF + "13"), ("inErr", _IF + "14"),
+                     ("out", _IF + "16"), ("outDisc", _IF + "19"), ("outErr", _IF + "20"),
+                     ("name", _IFX + "1"), ("hcIn", _IFX + "6"), ("hcOut", _IFX + "10"), ("hiSpeed", _IFX + "15"),
+                     ("alias", _IFX + "18")):
+        col(key, oid)
+    now = time.time()
+    prev_t, prev = _SNMP_PREV.get((ip, community), (None, {}))
+    counters = {}
+    rows = []
+    for idx in sorted(cols["descr"] or cols["name"]):
+        g = lambda k: cols[k].get(idx)
+        hc = g("hcIn") is not None
+        cin, cout = _snmp_int(g("hcIn") if hc else g("in")), _snmp_int(g("hcOut") if hc else g("out"))
+        counters[idx] = (cin, cout)
+        speed = (_snmp_int(g("hiSpeed")) or 0) * 1_000_000 or (_snmp_int(g("speed")) or 0)
+        rate_in = rate_out = None
+        if prev_t and idx in prev and now - prev_t >= 1 and cin is not None and prev[idx][0] is not None:
+            wrap = 2 ** 64 if hc else 2 ** 32
+            rate_in = ((cin - prev[idx][0]) % wrap) * 8 / (now - prev_t)
+            rate_out = ((cout - prev[idx][1]) % wrap) * 8 / (now - prev_t)
+        mac = g("mac")
+        rows.append({"index": idx, "name": _snmp_text(g("name")) or _snmp_text(g("descr")), "descr": _snmp_text(g("descr")),
+                     "alias": _snmp_text(g("alias")), "type": _snmp_int(g("type")),
+                     "up": _snmp_int(g("oper")) == 1, "enabled": _snmp_int(g("admin")) == 1, "speed": speed or None,
+                     "mac": ":".join(f"{b:02X}" for b in mac) if mac and len(mac) == 6 and any(mac) else None,
+                     "inBytes": cin, "outBytes": cout, "inBps": rate_in, "outBps": rate_out,
+                     "errors": (_snmp_int(g("inErr")) or 0) + (_snmp_int(g("outErr")) or 0),
+                     "discards": (_snmp_int(g("inDisc")) or 0) + (_snmp_int(g("outDisc")) or 0)})
+    _SNMP_PREV[(ip, community)] = (now, counters)
+    if len(_SNMP_PREV) > 20:
+        _SNMP_PREV.pop(next(iter(_SNMP_PREV)))
+    return {"host": host, "ip": ip, "name": _snmp_text(name), "descr": _snmp_text(descr),
+            "location": _snmp_text(c.get("1.3.6.1.2.1.1.6.0")), "contact": _snmp_text(c.get("1.3.6.1.2.1.1.4.0")),
+            "uptimeS": up / 100 if up is not None else None, "interfaces": rows, "ratesSince": now - prev_t if prev_t else None,
+            "up": sum(1 for r in rows if r["up"]), "total": len(rows)}
+
+
+# ----------------------------------------------------------------------------
 # Wake-on-LAN
 # ----------------------------------------------------------------------------
 def parse_mac(text: str) -> bytes:
@@ -568,6 +893,37 @@ def _cert(h, app, body):
 @routes.post("/api/tool/subnet")
 def _subnet(h, app, body):
     return h._json(subnet_calc(body.get("text"), body.get("other") or ""))
+
+
+@routes.post("/api/tool/mtu")
+def _mtu(h, app, body):
+    return h._json(mtu_test(app.pinger, body.get("host")))
+
+
+@routes.get("/api/tool/quality")
+def _quality_state(h, app, q):
+    return h._json(app.quality.state())
+
+
+@routes.post("/api/tool/quality/start")
+def _quality_start(h, app, body):
+    app.quality.start(body.get("host"), body.get("seconds") or 15)
+    return h._json({"ok": True})
+
+
+@routes.post("/api/tool/quality/stop")
+def _quality_stop(h, app, body):
+    app.quality.stop()
+    return h._json({"ok": True})
+
+
+@routes.post("/api/tool/snmp")
+def _snmp(h, app, body):
+    comm = str(body.get("community") or "").strip() or "public"
+    res = snmp_device(body.get("host"), comm)
+    app.settings["snmpViewer"] = {"host": res["host"], "community": comm}
+    app.save_settings()
+    return h._json(res)
 
 
 @routes.post("/api/tool/wake")

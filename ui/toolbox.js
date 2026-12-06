@@ -311,9 +311,120 @@ async function scanChangesLoad() {
   $('#scanChangesOlder').innerHTML = older.slice(0, 15).map(x => `<div class="hint" style="margin-top:10px;font-weight:600">${esc(tbWhen(x.ts))}</div>${scanChangeSet(x)}`).join('');
 }
 
+/* ------------------------------------------------------------------------ */
+/* Toolbox: link quality, MTU, SNMP viewer                                  */
+/* ------------------------------------------------------------------------ */
+const QL = { timer: null };
+const tbBps = b => b == null ? '' : b >= 1e9 ? (b / 1e9).toFixed(2) + ' Gbit/s' : b >= 1e6 ? (b / 1e6).toFixed(1) + ' Mbit/s' : b >= 1e3 ? (b / 1e3).toFixed(0) + ' kbit/s' : Math.round(b) + ' bit/s';
+
+function qualChart(series) {
+  const c = $('#tbQualChart'); if (!c || c.offsetParent === null) return;
+  const dpr = window.devicePixelRatio || 1, W = c.clientWidth, H = 70;
+  c.width = Math.round(W * dpr); c.height = Math.round(H * dpr); c.style.height = H + 'px';
+  const ctx = c.getContext('2d'); ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, W, H);
+  if (!series || !series.length) return;
+  const max = Math.max(5, ...series.filter(v => v != null)) * 1.15, w = Math.max(1, W / series.length);
+  const ok = cssVar('--accent'), bad = cssVar('--bad');
+  series.forEach((v, i) => {
+    if (v == null) { ctx.fillStyle = bad; ctx.fillRect(i * w, 0, Math.max(1, w - 0.5), H); }
+    else { const h = Math.max(1, v / max * (H - 2)); ctx.fillStyle = ok; ctx.fillRect(i * w, H - h, Math.max(1, w - 0.5), h); }
+  });
+}
+
+async function qualPoll() {
+  const st = await api('/api/tool/quality');
+  if (st.error) return;
+  const run = st.running, live = st.live || {}, L = st.last;
+  $('#tbQualGo').textContent = run ? 'Stop' : 'Start'; $('#tbQualGo').classList.toggle('stop', run);
+  $('#tbQualProgress').classList.toggle('hidden', !run);
+  if (run) {
+    $('#tbQualBar').style.width = Math.round((live.progress || 0) * 100) + '%';
+    $('#tbQualMsg').textContent = `${live.received || 0} of ${live.sent || 0} answered` + (live.avg != null ? `, about ${live.avg} ms` : '');
+    qualChart(live.recent || []); $('#tbQualOut').classList.add('hidden');
+  } else {
+    if (QL.timer) { clearInterval(QL.timer); QL.timer = null; }
+    if (L) {
+      $('#tbQualOut').classList.remove('hidden');
+      $('#tbQualIcon').className = 'verdict-icon ' + (L.level === 'good' ? '' : L.level); $('#tbQualIcon').textContent = L.level === 'good' ? '✓' : '!';
+      $('#tbQualHead').textContent = L.mos != null ? `Call quality ${L.mos.toFixed(1)} out of 4.5` : 'No answer';
+      $('#tbQualText').textContent = L.text + (L.cancelled ? ' (Stopped early.)' : '');
+      const tile = (k, v, u, cls = '') => `<div class="tile ${cls}"><div class="k">${k}</div><div class="v">${v}${u ? `<small>${u}</small>` : ''}</div></div>`;
+      $('#tbQualTiles').innerHTML = tile('Lost', L.lossPct != null ? L.lossPct.toFixed(1) : '—', '%', L.lossPct >= 2 ? 'bad' : L.lossPct >= 0.5 ? 'warn' : 'good') +
+        tile('Delay', L.avg ?? '—', 'ms') + tile('Jitter', L.jitter ?? '—', 'ms', L.jitter >= 30 ? 'bad' : L.jitter >= 15 ? 'warn' : '') +
+        tile('Slowest 5%', L.p95 ?? '—', 'ms') + tile('Longest gap', L.worstGapMs ?? '—', 'ms') + tile('Out of order', L.outOfOrder ?? '—', '');
+      qualChart(L.series || []);
+    }
+  }
+}
+
+async function tbQual() {
+  tbError('#tbQualError', '');
+  const running = $('#tbQualGo').classList.contains('stop');
+  const r = await api(running ? '/api/tool/quality/stop' : '/api/tool/quality/start', { host: $('#tbQualHost').value, seconds: +$('#tbQualSecs').value });
+  if (r.error) { tbError('#tbQualError', r.error); return; }
+  if (!QL.timer) QL.timer = setInterval(qualPoll, 400);
+  qualPoll();
+}
+
+async function tbMtu() {
+  tbError('#tbMtuError', '');
+  const btn = $('#tbMtuGo'); btn.disabled = true; btn.textContent = 'Testing…';
+  const r = await api('/api/tool/mtu', { host: $('#tbMtuHost').value });
+  btn.disabled = false; btn.textContent = 'Test';
+  const note = $('#tbMtuNote');
+  if (r.error) { tbError('#tbMtuError', r.error); note.classList.add('hidden'); $('#tbMtuKv').innerHTML = ''; return; }
+  tbNote(note, r.level, `Largest packet: ${r.mtu} bytes`, r.text);
+  $('#tbMtuKv').innerHTML = kvHtml([['Path MTU', `${r.mtu} bytes`], ['Largest ping payload', `${r.payload} bytes (ping -f -l ${r.payload} on Windows)`, true],
+    ['TCP segment size (MSS)', `${r.mss} bytes`], ['Reported by', r.reporter, true], ['Tested towards', r.host !== r.ip ? `${r.host} (${r.ip})` : r.ip, true],
+    ['Sizes tried', r.probes.map(p => `${p.mtu}${p.ok ? ' ✓' : ' ✗'}`).join('  '), true]]);
+}
+
+const SN = { timer: null, data: null };
+function snmpRender() {
+  const d = SN.data; if (!d) return;
+  const dur = s => s == null ? '' : s >= 86400 ? `${Math.floor(s / 86400)} days ${Math.floor(s % 86400 / 3600)} h` : s >= 3600 ? `${Math.floor(s / 3600)} h ${Math.floor(s % 3600 / 60)} min` : `${Math.floor(s / 60)} min`;
+  $('#tbSnmpKv').innerHTML = kvHtml([['Name', d.name], ['Device', d.descr], ['Location', d.location], ['Contact', d.contact], ['Running for', dur(d.uptimeS)], ['Ports', `${d.up} of ${d.total} up`]]);
+  $('#tbSnmpBar').classList.remove('hidden'); $('#tbSnmpWrap').classList.remove('hidden');
+  $('#tbSnmpRates').textContent = d.ratesSince ? `Traffic averaged over the last ${Math.round(d.ratesSince)} s.` : 'Press Read again (or tick refresh) to see current traffic.';
+  const upOnly = $('#tbSnmpUpOnly').checked, sp = v => v == null ? '' : v >= 1e9 ? +(v / 1e9).toFixed(1) + ' Gbit/s' : v >= 1e6 ? Math.round(v / 1e6) + ' Mbit/s' : Math.round(v / 1e3) + ' kbit/s';
+  $('#tbSnmpTable tbody').innerHTML = d.interfaces.filter(r => !upOnly || r.up).map(r =>
+    `<tr class="${r.up ? '' : 'dim'}"><td>${esc(r.name || 'port ' + r.index)}${r.alias ? `<span class="sub">${esc(r.alias)}</span>` : ''}${r.mac ? `<span class="sub mono">${esc(r.mac)}</span>` : ''}</td>` +
+    `<td><span class="pill ${r.up ? 'pill-good' : r.enabled ? 'pill-muted' : 'pill-bad'}">${r.up ? 'up' : r.enabled ? 'down' : 'disabled'}</span></td><td>${r.up ? sp(r.speed) : ''}</td>` +
+    `<td>${tbBps(r.inBps)}</td><td>${tbBps(r.outBps)}</td><td class="${r.errors ? 'h-loss bad' : ''}">${r.errors ? r.errors.toLocaleString() : ''}${r.discards ? `<span class="sub">${r.discards.toLocaleString()} dropped</span>` : ''}</td>` +
+    `<td class="soft">${r.inBytes != null ? fmtBytes(r.inBytes) + ' / ' + fmtBytes(r.outBytes) : ''}</td></tr>`).join('');
+}
+async function tbSnmp(quiet) {
+  if (!quiet) tbError('#tbSnmpError', '');
+  const r = quiet ? await api('/api/tool/snmp', { host: $('#tbSnmpHost').value, community: $('#tbSnmpComm').value })
+    : await tbBusy($('#tbSnmpGo'), () => api('/api/tool/snmp', { host: $('#tbSnmpHost').value, community: $('#tbSnmpComm').value }));
+  if (r.error) { tbError('#tbSnmpError', r.error); $('#tbSnmpAuto').checked = false; snmpAuto(); return; }
+  SN.data = r; snmpRender();
+}
+function snmpAuto() {
+  if (SN.timer) { clearInterval(SN.timer); SN.timer = null; }
+  if ($('#tbSnmpAuto').checked) SN.timer = setInterval(() => { if (T.tab === 'toolbox' && !document.hidden) tbSnmp(true); }, 5000);
+}
+
+function wireStageD() {
+  $('#tbQualGo').onclick = tbQual;
+  $('#tbMtuGo').onclick = tbMtu;
+  $('#tbSnmpGo').onclick = () => tbSnmp(false);
+  $('#tbSnmpAuto').onchange = snmpAuto;
+  $('#tbSnmpUpOnly').onchange = snmpRender;
+  ENTER_MAP.push(['#tbQualHost', '#tbQualGo', () => !$('#tbQualGo').classList.contains('stop')], ['#tbMtuHost', '#tbMtuGo'], ['#tbSnmpHost,#tbSnmpComm', '#tbSnmpGo']);
+}
+
 TAB_HOOKS.internet = () => { inetPoll(); connLoad(false); };
 TAB_HOOKS.scan = scanChangesLoad;
-TAB_HOOKS.toolbox = async () => { if (!TB.wolLoaded) { TB.wolLoaded = true; const s = await api('/api/settings'); tbWakeSaved((s.settings || {}).wolSaved || []); } };
+TAB_HOOKS.toolbox = async () => {
+  qualPoll();
+  if (TB.wolLoaded) return;
+  TB.wolLoaded = true;
+  const s = (await api('/api/settings')).settings || {};
+  tbWakeSaved(s.wolSaved || []);
+  if (s.snmpViewer && !$('#tbSnmpHost').value) { $('#tbSnmpHost').value = s.snmpViewer.host || ''; $('#tbSnmpComm').value = s.snmpViewer.community || ''; }
+};
 wireStageC();
+wireStageD();
 wireInternet();
 wireToolbox();
