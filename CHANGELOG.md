@@ -3,6 +3,35 @@
 All notable changes to LinkTest. The version number is defined once, in
 `linktest.py` (`VERSION`), and read by the UI and `build.py`.
 
+## 0.17.0 - 2026-12-06
+
+Two new tabs, **Internet** and **Toolbox**, with six new tools.
+
+- **Internet speed test** (Internet tab): download, upload, delay and jitter
+  of this computer's internet connection, measured against Cloudflare. No
+  second computer needed. Plain-language verdict, and every result is kept
+  with a chart and CSV export.
+- **This connection** (Internet tab): public address, internet provider,
+  adapter, address, router, name servers, DHCP server and lease (Windows),
+  the first hops to the internet and a check for double NAT / carrier NAT,
+  with "Copy as text" for a support ticket.
+- **Port checker** (Toolbox): is a TCP or UDP port open on a host? One
+  port, a list or a range, with what each result means (open, closed, no
+  answer).
+- **Certificate checker** (Toolbox): who a site's certificate was issued to
+  and by, when it expires, and whether this computer trusts it and why not.
+  The ping monitor's https checks now also warn when a certificate has 30
+  days or less left.
+- **Subnet calculator** (Toolbox): network, mask, usable range and
+  broadcast for an address and prefix or mask, and whether a second address
+  is on the same network.
+- **Who owns this address or domain** (Toolbox): owner, range, registration
+  dates and abuse contact from the public registries (RDAP, the successor
+  to whois).
+
+The internet speed test, public address and owner lookup need internet
+access (speed.cloudflare.com and rdap.org); everything else stays local.
+
 ## 0.16.3 - 2026-12-06
 
 Housekeeping after a code review; nothing changes in how the tools work.

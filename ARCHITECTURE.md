@@ -81,6 +81,9 @@ POST would otherwise need no preflight. `build.py` bundles
 | File | Role |
 |---|---|
 | `linktest.py` | Entry point. `App` (settings, history, tool objects), `Handler` (static files, API guard, dispatch), the core API routes (one function each), `QuietServer`, native window helpers, `main()`. **Single source of `VERSION`.** |
+| `inettools.py` | Internet tab backend: `InternetSpeed` (Cloudflare `__down` / `__up`, 4 streams, urllib so the system proxy is honoured; history in `inet_history.json`), `public_trace`, `whois` (RDAP). Routes `/api/inet/*`, `/api/whois`. |
+| `toolbox.py` | Toolbox backend: `port_check`, `cert_check` (+ `cert_days_left` for the ping monitor), `subnet_calc`, `conn_info` (`_win_dhcp` via GetAdaptersInfo, `nat_check`). Routes `/api/tool/*`, `/api/conninfo`. |
+| `ui/toolbox.js` | The Internet and Toolbox tabs (loaded after tools.js; registers `TAB_HOOKS` and Enter keys). |
 | `routes.py` | The route table: `@routes.get(path)` / `@routes.post(path)` register `fn(h, app, q_or_body)`; feature modules register their own routes when imported. |
 | `iperf_runner.py` | Everything iperf3: locating the bundled binary, option dict → argv (`build_args`), running it (`Runner`), parsing `--json-stream` and classic text, friendly error mapping, local addresses, firewall helpers (Windows netsh, Linux ufw/firewalld). |
 | `pcaptool.py` | Packet capture: pcapng writer, incremental pcap/pcapng reader, plain-language `Dissector`, `SimpleFilter`, engines (Npcap ctypes / raw socket / AF_PACKET), `capture_helper_main` (the `--capture-helper` process), `CaptureSession` (helper lifecycle, file tailing, stats, saved index, viewer queries, Zeek-style analysis jobs). `link_decap` strips Ethernet/VLAN/PPPoE/MPLS/SLL/SLL2/raw headers for both the viewer and the analyzer; `PcapReader.iter_packets` streams big files.

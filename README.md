@@ -112,6 +112,21 @@ the tab is open because it briefly takes the radio off your channel. Windows
 needs no administrator rights or Location permission for this; Linux needs
 NetworkManager (`nmcli`) or `iw`.
 
+### Internet
+
+**How fast is your internet?** measures download, upload, delay and jitter
+against Cloudflare's speed test servers, with a plain verdict; results are
+kept with a chart. **This connection** shows your public address and
+provider, adapter, router, name servers, DHCP lease (Windows) and a double-NAT
+check, and copies it all as text for a support ticket.
+
+### Toolbox
+
+Small one-off tools: **port checker** (is TCP/UDP port X open on host Y?),
+**certificate checker** (who issued a site's certificate, when it expires,
+whether it is trusted), **subnet calculator**, and **who owns this address
+or domain** (the registries' RDAP service).
+
 ## Using the speed test
 
 1. On one computer choose **Be the test target** and press Start. Note the

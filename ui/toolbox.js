@@ -1,0 +1,227 @@
+/* LinkTest - the Internet and Toolbox tabs (loaded after tools.js; talks to inettools.py / toolbox.py) */
+'use strict';
+
+const kvHtml = rows => rows.filter(r => r && r[1] != null && r[1] !== '' && !(Array.isArray(r[1]) && !r[1].length))
+  .map(([k, v, mono]) => `<div class="k">${esc(k)}</div><div class="${mono ? 'mono' : ''}">${Array.isArray(v) ? v.map(esc).join('<br>') : esc(v)}</div>`).join('');
+const fmtDate = ts => ts ? new Date(ts * 1000).toLocaleDateString([], { year: 'numeric', month: 'short', day: 'numeric' }) : '';
+const tbWhen = ts => new Date(ts * 1000).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+const fmtMbps = v => v == null ? '—' : v >= 100 ? v.toFixed(0) : v >= 10 ? v.toFixed(1) : v.toFixed(2);
+function tbError(id, msg) { const el = $(id); el.textContent = msg || ''; el.classList.toggle('hidden', !msg); }
+function tbNote(el, level, title, text) {
+  el.className = 'tb-note ' + level;
+  el.innerHTML = `<b>${esc(title)}</b>${text ? `<span>${esc(text)}</span>` : ''}`;
+}
+async function tbBusy(btn, fn) {
+  const label = btn.textContent; btn.disabled = true; btn.textContent = 'Working…';
+  try { return await fn(); } finally { btn.disabled = false; btn.textContent = label; }
+}
+
+/* ------------------------------------------------------------------------ */
+/* Internet speed test                                                      */
+/* ------------------------------------------------------------------------ */
+const IN = { timer: null, state: null, loaded: false };
+
+function inetTiles(v) {
+  const tile = (k, val, unit, cls = '') => `<div class="tile ${cls}"><div class="k">${k}</div><div class="v">${val}${unit ? `<small>${unit}</small>` : ''}</div></div>`;
+  $('#inetTiles').innerHTML = tile('Download', fmtMbps(v.down), 'Mbit/s') + tile('Upload', fmtMbps(v.up), 'Mbit/s') +
+    tile('Delay', v.ping == null ? '—' : v.ping.toFixed(0), 'ms') + tile('Jitter', v.jitter == null ? '—' : v.jitter.toFixed(1), 'ms');
+}
+
+function inetRender() {
+  const st = IN.state; if (!st) return;
+  const live = st.live || {}, last = st.last, running = st.running;
+  $('#inetGo').textContent = running ? 'Stop' : 'Start test';
+  $('#inetGo').classList.toggle('stop', running);
+  $('#inetProgress').classList.toggle('hidden', !running);
+  if (running) {
+    const names = { starting: 'Starting…', connecting: 'Finding a test server…', latency: 'Measuring the delay…', download: 'Download', upload: 'Upload' };
+    const speed = (live.phase === 'download' || live.phase === 'upload') && live.mbps != null ? `: ${fmtMbps(live.mbps)} Mbit/s` : '';
+    $('#inetPhase').className = 'msg'; $('#inetPhase').textContent = (names[live.phase] || 'Working…') + speed;
+    const part = live.phase === 'download' ? 0.1 + 0.45 * (live.progress || 0) : live.phase === 'upload' ? 0.55 + 0.45 * (live.progress || 0) : 0.05;
+    $('#inetBar').style.width = Math.round(part * 100) + '%';
+    inetTiles({ down: live.phase === 'download' ? live.mbps : live.down, up: live.phase === 'upload' ? live.mbps : live.up, ping: live.ping, jitter: live.jitter });
+    $('#inetVerdict').classList.add('hidden'); tbError('#inetError', '');
+  } else if (last) {
+    tbError('#inetError', last.error || '');
+    if (!last.error) inetTiles(last);
+    const v = last.verdict;
+    $('#inetVerdict').classList.toggle('hidden', !v);
+    if (v) {
+      $('#inetIcon').className = 'verdict-icon ' + ({ good: '', ok: 'info', warn: 'warn', bad: 'bad' }[v.level] || '');
+      $('#inetIcon').textContent = v.level === 'bad' ? '!' : v.level === 'warn' ? '!' : '✓';
+      $('#inetHead').textContent = `${fmtMbps(last.down)} Mbit/s down, ${fmtMbps(last.up)} up`;
+      $('#inetNotes').textContent = [v.text].concat(v.notes || []).join(' ');
+    }
+    $('#inetMeta').textContent = last.error ? '' : `Measured ${tbWhen(last.ts)} against Cloudflare${last.server ? ` (${last.server})` : ''}` +
+      (last.ip ? `, from public address ${last.ip}` : '') + '.' + (last.proxied ? ' Your computer reaches the internet through a proxy, so the delay shown includes it.' : '') +
+      (last.cancelled ? ' The test was stopped early.' : '');
+  } else if (!$('#inetTiles').innerHTML) inetTiles({});
+  inetHistory(st.history || []);
+}
+
+function inetHistory(hist) {
+  $('#inetHistSum').textContent = hist.length ? `${hist.length} test${hist.length === 1 ? '' : 's'}` : 'none yet';
+  const rows = hist.slice().reverse().slice(0, 100);
+  $('#inetTable tbody').innerHTML = rows.map(r => `<tr><td>${esc(tbWhen(r.ts))}${r.source === 'schedule' ? ' <span class="sub">scheduled</span>' : ''}</td><td>${fmtMbps(r.down)} Mbit/s</td><td>${fmtMbps(r.up)} Mbit/s</td><td>${r.ping == null ? '—' : r.ping.toFixed(0) + ' ms'}</td><td>${r.jitter == null ? '—' : r.jitter.toFixed(1) + ' ms'}</td><td>${esc(r.server || '')}</td></tr>`).join('') ||
+    '<tr class="dim"><td colspan="6">Run a test and it is remembered here.</td></tr>';
+  inetChart(hist.slice(-120));
+}
+
+function inetChart(hist) {
+  const c = $('#inetChart'); if (!c || c.offsetParent === null) return;
+  const dpr = window.devicePixelRatio || 1, W = c.clientWidth, H = 150;
+  c.width = Math.round(W * dpr); c.height = Math.round(H * dpr); c.style.height = H + 'px';
+  const ctx = c.getContext('2d'); ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, W, H);
+  const padL = 46, padB = 20, padT = 8, padR = 8;
+  ctx.font = '11px sans-serif'; ctx.fillStyle = cssVar('--soft'); ctx.strokeStyle = cssVar('--line'); ctx.lineWidth = 1;
+  if (hist.length < 2) { ctx.textAlign = 'center'; ctx.fillText(hist.length ? 'One more test and a chart appears here.' : 'Results over time appear here.', W / 2, H / 2); return; }
+  const max = Math.max(1, ...hist.map(h => Math.max(h.down || 0, h.up || 0))) * 1.1;
+  const x = i => padL + (W - padL - padR) * i / (hist.length - 1), y = v => padT + (H - padT - padB) * (1 - v / max);
+  ctx.textAlign = 'right';
+  for (let i = 0; i <= 3; i++) { const v = max * i / 3; ctx.beginPath(); ctx.moveTo(padL, y(v)); ctx.lineTo(W - padR, y(v)); ctx.stroke(); ctx.fillText(fmtMbps(v), padL - 6, y(v) + 4); }
+  ctx.textAlign = 'left'; ctx.fillText(tbWhen(hist[0].ts), padL, H - 5); ctx.textAlign = 'right'; ctx.fillText(tbWhen(hist[hist.length - 1].ts), W - padR, H - 5);
+  for (const [key, col] of [['down', '--accent'], ['up', '--reverse']]) {
+    ctx.strokeStyle = cssVar(col); ctx.fillStyle = cssVar(col); ctx.lineWidth = 2; ctx.lineJoin = 'round'; ctx.beginPath();
+    hist.forEach((h, i) => { if (i) ctx.lineTo(x(i), y(h[key] || 0)); else ctx.moveTo(x(i), y(h[key] || 0)); });
+    ctx.stroke();
+    if (hist.length <= 40) hist.forEach((h, i) => { ctx.beginPath(); ctx.arc(x(i), y(h[key] || 0), 2.5, 0, 7); ctx.fill(); });
+  }
+}
+
+async function inetPoll() {
+  const st = await api('/api/inet/state');
+  if (st.error) return;
+  IN.state = st; inetRender();
+  if (!st.running && IN.timer) { clearInterval(IN.timer); IN.timer = null; }
+  if (st.running && !IN.timer) IN.timer = setInterval(inetPoll, 300);
+}
+
+function wireInternet() {
+  $('#inetGo').onclick = async () => {
+    const running = IN.state && IN.state.running;
+    const r = await api(running ? '/api/inet/stop' : '/api/inet/start', {});
+    if (r.error) toast(r.error);
+    inetPoll();
+  };
+  $('#inetClear').onclick = async () => { if (confirm('Forget all past internet tests?')) { await api('/api/inet/clear', {}); inetPoll(); } };
+  $('#inetCsv').onclick = () => {
+    const rows = (IN.state && IN.state.history) || [];
+    const csv = 'time,download_mbps,upload_mbps,delay_ms,jitter_ms,server,source\n' + rows.map(r => [new Date(r.ts * 1000).toISOString(), r.down, r.up, r.ping ?? '', r.jitter ?? '', r.server || '', r.source || ''].join(',')).join('\n') + '\n';
+    download('internet-speed.csv', csv, 'text/csv');
+  };
+  $('#connRefresh').onclick = () => connLoad(true);
+  $('#connCopy').onclick = () => copyText(CONN.text || '', 'Copied. Paste it into your ticket or e-mail.');
+  window.addEventListener('resize', () => { if (T.tab === 'internet' && IN.state) inetChart((IN.state.history || []).slice(-120)); });
+}
+
+/* ------------------------------------------------------------------------ */
+/* This connection                                                          */
+/* ------------------------------------------------------------------------ */
+const CONN = { loaded: false, text: '' };
+
+async function connLoad(force) {
+  if (CONN.loaded && !force) return;
+  CONN.loaded = true;
+  $('#connKv').innerHTML = '<div class="k">Reading…</div><div></div>';
+  const d = await api('/api/conninfo');
+  if (d.error) { $('#connKv').innerHTML = `<div class="k">Problem</div><div>${esc(d.error)}</div>`; return; }
+  const i = d.interface || {}, pub = d.public || {}, dh = d.dhcp;
+  const rows = [
+    ['Computer name', d.hostname],
+    ['Public address', pub.error ? pub.error : pub.ip ? pub.ip + (pub.country ? ` (${pub.country})` : '') : null, !pub.error],
+    ['Internet provider', pub.provider], ['Provider network', pub.range ? `${pub.network || ''} ${pub.range}`.trim() : null, true],
+    ['Network adapter', i.name], ['This computer\'s address', i.ip ? `${i.ip}/${i.prefix}` + (i.assumed ? ' (size assumed)' : '') : null, true],
+    ['Subnet mask', i.mask, true], ['Router (gateway)', i.gateway, true], ['Hardware (MAC) address', i.mac, true],
+    ['Name servers (DNS)', d.dnsServers, true],
+    ['Address from', dh ? (dh.dhcp ? `DHCP server ${dh.server || 'unknown'}` : 'set by hand (static)') : null],
+    ['Lease', dh && dh.dhcp && dh.expires ? `obtained ${tbWhen(dh.obtained)}, expires ${tbWhen(dh.expires)}` : null],
+    ['Route to the internet', d.nat && d.nat.hops && d.nat.hops.length ? d.nat.hops.map((h, n) => `${n + 1}. ${h || 'no answer'}`) : null, true],
+  ];
+  $('#connKv').innerHTML = kvHtml(rows);
+  const nat = d.nat, box = $('#connNat');
+  box.classList.toggle('hidden', !nat);
+  if (nat) tbNote(box, nat.level === 'warn' ? 'warn' : nat.level === 'good' ? 'good' : 'info', nat.level === 'warn' ? 'Worth knowing' : 'Connection type', nat.text);
+  $('#connSum').textContent = [pub.ip, pub.provider].filter(Boolean).join(' · ');
+  CONN.text = 'LinkTest connection report, ' + new Date().toLocaleString() + '\n' +
+    rows.filter(r => r[1] != null && r[1] !== '' && !(Array.isArray(r[1]) && !r[1].length)).map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join(', ') : v}`).join('\n') +
+    (nat ? `\nNAT check: ${nat.text}` : '') + '\n';
+}
+
+/* ------------------------------------------------------------------------ */
+/* Toolbox: port checker, certificate, subnet, whois                        */
+/* ------------------------------------------------------------------------ */
+const TB = { proto: 'tcp' };
+
+async function tbPort() {
+  tbError('#tbPortError', '');
+  const r = await tbBusy($('#tbPortGo'), () => api('/api/tool/port', { host: $('#tbPortHost').value, ports: $('#tbPortPorts').value, proto: TB.proto }));
+  if (r.error) { tbError('#tbPortError', r.error); $('#tbPortWrap').classList.add('hidden'); return; }
+  const word = { open: ['Open', 'pill-good'], closed: ['Closed', 'pill-bad'], filtered: ['No answer', 'pill-warn'], unknown: ['Open or blocked', 'pill-muted'], error: ['Error', 'pill-bad'] };
+  $('#tbPortTable tbody').innerHTML = r.rows.map(x => `<tr><td class="mono">${x.port}${x.service ? `<span class="sub">${esc(x.service)}</span>` : ''}</td><td><span class="pill ${word[x.state][1]}">${word[x.state][0]}</span></td><td>${esc(x.detail)}</td></tr>`).join('');
+  $('#tbPortWrap').classList.remove('hidden');
+  $('#tbPortNote').textContent = `${r.proto.toUpperCase()} to ${r.host}${r.host !== r.ip ? ` (${r.ip})` : ''}, tested from this computer.` +
+    (r.proto === 'udp' ? ' UDP has no handshake: only a reply proves a port is open, and silence can mean open or blocked.' : '');
+}
+
+async function tbCert() {
+  tbError('#tbCertError', '');
+  const r = await tbBusy($('#tbCertGo'), () => api('/api/tool/cert', { target: $('#tbCertHost').value }));
+  $('#tbCertOut').classList.toggle('hidden', !!r.error);
+  if (r.error) { tbError('#tbCertError', r.error); return; }
+  $('#tbCertIcon').className = 'verdict-icon ' + (r.level === 'good' ? '' : r.level);
+  $('#tbCertIcon').textContent = r.level === 'good' ? '✓' : '!';
+  $('#tbCertHead').textContent = r.verdict;
+  $('#tbCertSub').textContent = `${r.host}:${r.port}` + (r.tlsNote ? '. ' + r.tlsNote : '');
+  $('#tbCertKv').innerHTML = kvHtml([
+    ['Issued to', r.subject], ['Also valid for', (r.names || []).filter(n => n !== r.subject).slice(0, 30)],
+    ['Issued by', r.issuer], ['Valid from', fmtDate(r.notBefore)],
+    ['Valid until', r.notAfter ? `${fmtDate(r.notAfter)}${r.daysLeft != null ? ` (${r.daysLeft < 0 ? 'expired' : r.daysLeft + ' days left'})` : ''}` : null],
+    ['Key', r.key], ['Signature', r.sigAlg], ['Connection', [r.tls, r.cipher].filter(Boolean).join(', ')],
+    ['Server address', r.ip, true], ['Serial number', r.serial, true], ['SHA-256 fingerprint', r.fingerprint, true],
+  ]);
+}
+
+async function tbSubnet() {
+  tbError('#tbSubnetError', '');
+  const r = await api('/api/tool/subnet', { text: $('#tbSubnetIn').value, other: $('#tbSubnetOther').value });
+  const same = $('#tbSubnetSame');
+  if (r.error) { tbError('#tbSubnetError', r.error); $('#tbSubnetKv').innerHTML = ''; same.classList.add('hidden'); return; }
+  same.classList.toggle('hidden', !r.other);
+  if (r.other) tbNote(same, r.other.same ? 'good' : 'warn', r.other.same ? 'Same network' : 'Different networks', r.other.text);
+  const n = v => Number(v).toLocaleString();
+  $('#tbSubnetKv').innerHTML = kvHtml([
+    ['Network', r.network, true], ['Subnet mask', `${r.mask}  (/${r.prefix})`, true], ['Usable addresses', `${r.first} to ${r.last}  (${n(r.usable)})`, true],
+    ['Broadcast address', r.broadcast, true], ['Wildcard mask', r.wildcard, true], ['Addresses in total', n(r.addresses)],
+    [`${r.address} is`, `${r.role}; ${r.kind}`], ['Split in two', r.halves, true],
+  ]);
+}
+
+async function tbWhois() {
+  tbError('#tbWhoisError', ''); $('#tbWhoisSum').textContent = ''; $('#tbWhoisKv').innerHTML = '';
+  const r = await tbBusy($('#tbWhoisGo'), () => api('/api/whois', { q: $('#tbWhoisIn').value }));
+  if (r.error) { tbError('#tbWhoisError', r.error); return; }
+  $('#tbWhoisSum').textContent = r.summary || '';
+  if (r.private || r.notFound) return;
+  const ev = r.events || {};
+  const people = (r.contacts || []).filter(c => c.fn || c.org).slice(0, 5).map(c => `${c.fn || c.org}${c.roles && c.roles.length ? ` (${c.roles.join(', ')})` : ''}${c.email ? `, ${c.email}` : ''}`);
+  $('#tbWhoisKv').innerHTML = kvHtml(r.kind === 'ip' ? [
+    ['Owner', r.owner], ['Network name', r.name], ['Range', r.range, true], ['As CIDR', r.cidr, true], ['Country', r.country], ['Type', r.type],
+    ['Registered', ev.registration], ['Last changed', ev['last changed']], ['Report abuse to', r.abuse], ['Contacts', people], ['Registry', r.source],
+  ] : [
+    ['Domain', r.name], ['Registrar', r.registrar], ['Owner', r.owner], ['Registered', r.registered], ['Expires', r.expires], ['Last changed', ev['last changed']],
+    ['Name servers', r.nameservers, true], ['Status', (r.status || []).join(', ')], ['Report abuse to', r.abuse], ['Contacts', people], ['Registry', r.source],
+  ]);
+}
+
+function wireToolbox() {
+  $$('#tbPortProto button').forEach(b => b.onclick = () => { TB.proto = b.dataset.v; $$('#tbPortProto button').forEach(x => x.classList.toggle('on', x === b)); });
+  $('#tbPortGo').onclick = tbPort;
+  $('#tbCertGo').onclick = tbCert;
+  $('#tbSubnetGo').onclick = tbSubnet;
+  $('#tbWhoisGo').onclick = tbWhois;
+  ENTER_MAP.push(['#tbPortHost,#tbPortPorts', '#tbPortGo'], ['#tbCertHost', '#tbCertGo'], ['#tbSubnetIn,#tbSubnetOther', '#tbSubnetGo'], ['#tbWhoisIn', '#tbWhoisGo']);
+}
+
+TAB_HOOKS.internet = () => { inetPoll(); connLoad(false); };
+wireInternet();
+wireToolbox();

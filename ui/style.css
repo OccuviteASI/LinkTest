@@ -431,3 +431,17 @@ dialog li { margin: 4px 0; }
 .table.zk-table td { overflow-wrap: break-word; word-break: normal; }
 .zk-find[hidden] { display: none; }
 #zkMoreFind { justify-self: start; }
+
+/* Internet / Toolbox tabs */
+.pill-warn { background: var(--warn-soft); color: var(--warn); }
+.tb-note { display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line);
+  border-left: 4px solid var(--accent); font-size: 13.5px; }
+.tb-note span { color: var(--muted); }
+.tb-note.good { border-left-color: var(--good); }
+.tb-note.warn { border-left-color: var(--warn); }
+.tb-note.bad { border-left-color: var(--bad); }
+.tb-note.hidden { display: none; }
+#tab-toolbox .kv, #tab-internet .kv { grid-template-columns: minmax(150px, auto) 1fr; gap: 5px 16px; }
+#tab-toolbox .kv > div, #tab-internet .kv > div { overflow-wrap: anywhere; }
+.psum .s-cert.warn { color: var(--warn); font-weight: 600; }
+.psum .s-cert.bad { color: var(--bad); font-weight: 600; }

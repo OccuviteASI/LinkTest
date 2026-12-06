@@ -30,11 +30,13 @@
 
 <nav class="tabs" id="tabs" aria-label="Tools">
   <button data-tab="speed" class="on">Speed test</button>
+  <button data-tab="internet">Internet</button>
   <button data-tab="scan">Scan network</button>
   <button data-tab="pings">Ping monitor</button>
   <button data-tab="dns">DNS lookup</button>
   <button data-tab="capture">Packet capture</button>
   <button data-tab="wifi">Wi‑Fi</button>
+  <button data-tab="toolbox">Toolbox</button>
 </nav>
 
 <section id="tab-speed" class="tab">
@@ -668,6 +670,104 @@
 
 </section>
 
+<section id="tab-internet" class="tab hidden">
+  <section class="card">
+    <div class="row between wrap">
+      <h2>How fast is your internet?</h2>
+      <button id="inetGo" class="btn primary">Start test</button>
+    </div>
+    <p class="hint">Measures this computer's connection to the internet: download, upload and delay. No second computer needed (the Speed test tab measures your own network instead). Takes about 20 seconds and moves real data, so on a metered connection it counts against your allowance.</p>
+    <div class="progress hidden" id="inetProgress" style="margin:10px 0"><div class="bar" id="inetBar"></div><span id="inetPhase"></span></div>
+    <div id="inetError" class="error hidden"></div>
+    <div id="inetVerdict" class="verdict hidden" style="margin-top:14px"><div class="verdict-icon" id="inetIcon">✓</div><div><h2 id="inetHead"></h2><p id="inetNotes"></p></div></div>
+    <div class="tiles" id="inetTiles" style="margin-top:10px"></div>
+    <p class="hint" id="inetMeta" style="margin-top:8px"></p>
+  </section>
+
+  <section class="card" data-collapse="inet.history">
+    <div class="row between wrap"><h2>Past internet tests</h2><span class="hint csum" id="inetHistSum"></span></div>
+    <div class="cbody">
+      <canvas id="inetChart" height="150" style="width:100%;margin-top:6px"></canvas>
+      <div class="legend"><span><i style="background:var(--accent)"></i>Download</span><span><i style="background:var(--reverse)"></i>Upload</span></div>
+      <div class="table-wrap" style="max-height:260px;overflow:auto"><table class="table" id="inetTable"><thead><tr><th>When</th><th>Download</th><th>Upload</th><th>Delay</th><th>Jitter</th><th>Server</th></tr></thead><tbody></tbody></table></div>
+      <div class="row wrap" style="margin-top:8px"><button id="inetCsv" class="btn small">Save as CSV</button><button id="inetClear" class="btn small">Clear</button></div>
+    </div>
+  </section>
+
+  <section class="card" data-collapse="inet.conn">
+    <div class="row between wrap"><h2>This connection</h2><span class="hint csum" id="connSum"></span></div>
+    <div class="cbody">
+      <p class="hint">Your addresses, router, name servers and internet provider on one screen, ready to copy into a support ticket.</p>
+      <div class="row wrap"><button id="connRefresh" class="btn small">Refresh</button><button id="connCopy" class="btn small">Copy as text</button></div>
+      <div id="connNat" class="zk-find hidden" style="margin-top:10px"></div>
+      <div class="kv" id="connKv" style="margin-top:10px"></div>
+    </div>
+  </section>
+</section>
+
+<section id="tab-toolbox" class="tab hidden">
+  <section class="card" data-collapse="tb.port">
+    <div class="row between wrap"><h2>Is a port open?</h2><span class="hint csum">Port checker</span></div>
+    <div class="cbody">
+      <p class="hint">Checks whether a service on another computer can be reached: for example 443 for a web site, 3389 for Remote Desktop, 22 for SSH.</p>
+      <div class="row wrap">
+        <input id="tbPortHost" type="text" placeholder="Address or name, e.g. 192.168.1.20 or server01" spellcheck="false" autocomplete="off" style="flex:2;min-width:220px">
+        <input id="tbPortPorts" type="text" placeholder="Port(s), e.g. 443 or 80,443,8000-8010" spellcheck="false" autocomplete="off" style="flex:1;min-width:180px">
+        <div class="seg" id="tbPortProto"><button data-v="tcp" class="on">TCP</button><button data-v="udp">UDP</button></div>
+        <button id="tbPortGo" class="btn primary">Check</button>
+      </div>
+      <div id="tbPortError" class="error hidden"></div>
+      <div class="table-wrap hidden" id="tbPortWrap"><table class="table" id="tbPortTable"><thead><tr><th>Port</th><th>Result</th><th>What it means</th></tr></thead><tbody></tbody></table></div>
+      <p class="hint" id="tbPortNote"></p>
+    </div>
+  </section>
+
+  <section class="card" data-collapse="tb.cert">
+    <div class="row between wrap"><h2>Check a site's certificate</h2><span class="hint csum">Certificate checker</span></div>
+    <div class="cbody">
+      <p class="hint">Shows who a secure (HTTPS) site's certificate was issued to, by whom, when it expires, and whether this computer trusts it.</p>
+      <div class="row wrap">
+        <input id="tbCertHost" type="text" placeholder="Site, e.g. example.com or intranet.local:8443" spellcheck="false" autocomplete="off" style="flex:1;min-width:260px">
+        <button id="tbCertGo" class="btn primary">Check</button>
+      </div>
+      <div id="tbCertError" class="error hidden"></div>
+      <div id="tbCertOut" class="hidden">
+        <div class="verdict" style="margin-top:14px"><div class="verdict-icon" id="tbCertIcon">✓</div><div><h2 id="tbCertHead"></h2><p id="tbCertSub"></p></div></div>
+        <div class="kv" id="tbCertKv"></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="card" data-collapse="tb.subnet">
+    <div class="row between wrap"><h2>Subnet calculator</h2><span class="hint csum">Network range and mask</span></div>
+    <div class="cbody">
+      <p class="hint">Type an address with its size to see the network it belongs to, the usable range and the mask. Add a second address to see whether the two are on the same network.</p>
+      <div class="row wrap">
+        <input id="tbSubnetIn" type="text" placeholder="e.g. 192.168.1.37/24 or 10.0.0.5 255.255.252.0" spellcheck="false" autocomplete="off" style="flex:2;min-width:240px">
+        <input id="tbSubnetOther" type="text" placeholder="Second address (optional)" spellcheck="false" autocomplete="off" style="flex:1;min-width:180px">
+        <button id="tbSubnetGo" class="btn primary">Calculate</button>
+      </div>
+      <div id="tbSubnetError" class="error hidden"></div>
+      <div id="tbSubnetSame" class="zk-find hidden" style="margin-top:10px"></div>
+      <div class="kv" id="tbSubnetKv"></div>
+    </div>
+  </section>
+
+  <section class="card" data-collapse="tb.whois">
+    <div class="row between wrap"><h2>Who owns this address or domain?</h2><span class="hint csum">Whois</span></div>
+    <div class="cbody">
+      <p class="hint">Looks up the public registration of an internet address or a domain name: the organisation behind it, the range it is part of, and where to report abuse. Needs internet access.</p>
+      <div class="row wrap">
+        <input id="tbWhoisIn" type="text" placeholder="IP address or domain, e.g. 8.8.8.8 or example.com" spellcheck="false" autocomplete="off" style="flex:1;min-width:260px">
+        <button id="tbWhoisGo" class="btn primary">Look up</button>
+      </div>
+      <div id="tbWhoisError" class="error hidden"></div>
+      <p id="tbWhoisSum" style="font-weight:600;margin:12px 0 4px"></p>
+      <div class="kv" id="tbWhoisKv"></div>
+    </div>
+  </section>
+</section>
+
 </main>
 
 <!-- History detail dialog -->
@@ -745,6 +845,12 @@
   <p><b>What it is for:</b> recording the actual traffic on a network connection when you need to see exactly what a device is doing, the way Wireshark does. Choose the connection, what to record and how long, then press Start. The viewer explains each packet in plain language, lets you filter by type, address or a word, and you can hand the file to Wireshark for the full detail. On Windows the built-in Npcap engine is used when Wireshark or Npcap is installed; otherwise Windows asks for administrator permission once per recording.</p>
   <p><b>Connections &amp; findings</b> (under the packet list) reads the capture the way the Zeek network monitor does: it groups packets into conversations and writes one line per connection, web request, name lookup, secure connection, certificate, file, SSH login, DHCP lease and so on, in Zeek's own log format. "What stands out" lists problems in plain language: connections that keep failing, heavy retransmission, DNS servers not answering, expired or self-signed certificates, old encryption, passwords sent in the clear, rogue DHCP servers, IP conflicts and scans. Click a line to see every field; "Everything about this connection" follows one conversation across all the logs, and "Show its packets" jumps to them in the packet list. "Save Zeek logs" writes conn.log, dns.log, http.log… that Zeek tools, Splunk and Elastic read directly. It also works for any .pcap or .pcapng from Wireshark (Open a capture file…). From a terminal: <code>LinkTest --zeek-logs capture.pcapng</code> writes the logs next to the file.</p>
 
+  <h3>Internet</h3>
+  <p><b>What it is for:</b> the Speed test tab measures your own network between two computers; the Internet tab measures the connection to the outside world, with nothing to set up. It downloads and uploads real data for about 20 seconds, so it counts against a metered allowance. <b>This connection</b> gathers your public address, provider, router and name servers in one place; "Copy as text" pastes neatly into a support ticket. If it mentions double NAT or carrier NAT, that explains why port forwarding or hosting something from home does not work.</p>
+
+  <h3>Toolbox</h3>
+  <p><b>Port checker:</b> "open" means a program answered; "closed" means the computer answered but nothing is listening; "no answer" usually means a firewall. <b>Certificate checker:</b> tells you whether a secure site's certificate is trusted and how long it has left. <b>Subnet calculator:</b> turns an address and its size (/24, or a mask like 255.255.255.0) into the range of addresses on that network. <b>Who owns:</b> the public registration behind an internet address or a domain name.</p>
+
   <h3>Words you may see</h3>
   <dl class="glossary">
     <dt>Mbps / Gbps</dt><dd>Megabits or gigabits per second. Divide by 8 for megabytes per second, the number file copies show.</dd>
@@ -768,5 +874,6 @@
 
 <script src="/ui/app.js"></script>
 <script src="/ui/tools.js"></script>
+<script src="/ui/toolbox.js"></script>
 </body>
 </html>

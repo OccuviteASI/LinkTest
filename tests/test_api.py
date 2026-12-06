@@ -27,6 +27,7 @@ GET_ROUTES = [
     "/api/net/info", "/api/scan/events?since=0", "/api/scan/state", "/api/scan/csv", "/api/pings/targets",
     "/api/pings/samples?since=0", "/api/dns/servers", "/api/arp", "/api/wifi/state", "/api/wifi/history",
     "/api/wifi/csv", "/api/changelog", "/api/pcap/interfaces", "/api/pcap/status", "/api/pcap/list",
+    "/api/inet/state", "/api/conninfo?local=1",
 ]
 # (path, body, expected status)
 POST_ROUTES = [
@@ -134,8 +135,19 @@ class ApiTests(unittest.TestCase):
         self.assertTrue(any(t["id"] == tid for t in self.srv.call("GET", "/api/pings/targets")[1]["targets"]))
         self.assertEqual(self.srv.call("POST", "/api/pings/remove", {"id": tid})[0], 200)
 
+    def test_toolbox(self):
+        st, d = self.srv.call("POST", "/api/tool/subnet", {"text": "192.168.1.37/24", "other": "192.168.2.9"})
+        self.assertEqual((st, d["network"], d["usable"], d["other"]["same"]), (200, "192.168.1.0/24", 254, False))
+        self.assertEqual(self.srv.call("POST", "/api/tool/subnet", {"text": "nonsense"})[0], 400)
+        st, d = self.srv.call("POST", "/api/tool/port", {"host": "127.0.0.1", "ports": f"{self.srv.port},1"})
+        self.assertEqual([r["state"] for r in d["rows"]], ["open", "closed"])
+        self.assertEqual(self.srv.call("POST", "/api/tool/port", {"host": "127.0.0.1", "ports": "99999"})[0], 400)
+        self.assertEqual(self.srv.call("POST", "/api/tool/cert", {"target": "127.0.0.1:1"})[0], 400)
+        st, d = self.srv.call("POST", "/api/whois", {"q": "192.168.1.1"})     # private: answered without the internet
+        self.assertTrue(d["private"])
+
     def test_page_and_assets(self):
-        for path in ("/", "/ui/app.js", "/ui/tools.js", "/ui/style.css"):
+        for path in ("/", "/ui/app.js", "/ui/tools.js", "/ui/toolbox.js", "/ui/style.css"):
             with urllib.request.urlopen(f"http://127.0.0.1:{self.srv.port}{path}", timeout=10) as r:
                 self.assertEqual(r.status, 200)
                 self.assertGreater(len(r.read()), 500)

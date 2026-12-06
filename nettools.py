@@ -2102,6 +2102,7 @@ class Target:
         self.timeout_ms = max(100, min(self.timeout_ms, int(self.interval * 1000), max_to))
         self.last_detail: str | None = None
         self.last_code = None
+        self.cert_days: int | None = None           # https checks: days until the certificate expires
         self.paused = bool(spec.get("paused", False))
         self.muted = bool(spec.get("muted", False))
         self.hops_on = bool(spec.get("hopsOn", True))
@@ -2174,7 +2175,8 @@ class Target:
                     "max": round(self.max, 2) if self.max is not None else None,
                     "avg": round(self.sum / self.received, 2) if self.received else None,
                     "last": round(self.last, 2) if self.last is not None else None, "lastStatus": self.last_status,
-                    "lastDetail": self.last_detail, "lastCode": self.last_code, "display": self.display(),
+                    "lastDetail": self.last_detail, "lastCode": self.last_code, "certDays": self.cert_days,
+                    "display": self.display(),
                     "uptimePct": round(100 - loss, 2) if self.sent else None,
                     "jitter": round(self.jitter, 2), "consecutiveFail": self.consecutive_fail,
                     "outages": self.outages[-50:], "samples": len(self.samples),
@@ -2351,6 +2353,21 @@ class PingMonitor:
             raise ValueError("That address is no longer being watched.")
         return t
 
+    CERT_EVERY = 6 * 3600
+
+    def _check_cert(self, t: Target) -> None:
+        """Now and then, read how long an https page's certificate has left (shown as a warning)."""
+        if not (t.url or "").lower().startswith("https://") or time.time() - getattr(t, "_cert_at", 0) < self.CERT_EVERY:
+            return
+        t._cert_at = time.time()
+
+        def work():
+            import toolbox                      # here, not at the top: toolbox imports this module
+            from urllib.parse import urlparse
+            u = urlparse(t.url)
+            t.cert_days = toolbox.cert_days_left(u.hostname or t.host, u.port or 443)
+        threading.Thread(target=work, daemon=True, name="cert-days").start()
+
     def _cancel_hops(self, t: Target):
         for f in t._hop_futures:
             f.cancel()
@@ -2502,6 +2519,7 @@ class PingMonitor:
                 c = http_check(t.url, t.timeout_ms)
                 t.last_detail, t.last_code = c.detail, c.code
                 self._record(t, time.time(), c.rtt_ms, c.status)
+                self._check_cert(t)
             else:
                 if self.pinger is None:
                     self._record(t, time.time(), None, "error")

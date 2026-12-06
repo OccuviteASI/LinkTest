@@ -7,6 +7,8 @@ const T = { tab: 'speed', settings: {}, net: null };
 /* ------------------------------------------------------------------------ */
 /* Tabs                                                                     */
 /* ------------------------------------------------------------------------ */
+const TAB_HOOKS = {};   // tab name -> function run when the tab is shown (toolbox.js adds its tabs)
+
 function showTab(name, persist = true) {
   if (!$(`#tab-${name}`)) name = 'speed';
   T.tab = name;
@@ -18,6 +20,7 @@ function showTab(name, persist = true) {
   if (name === 'pings') pmRenderAll();
   if (name === 'capture') { pcEnsureInterfaces(); pcRehydrate(); }
   if (name === 'wifi') wfEnsure(); else if (T.prevTab === 'wifi') wfLeave();
+  if (TAB_HOOKS[name]) TAB_HOOKS[name]();
   T.prevTab = name;
   $('#enginePill').classList.toggle('hidden', name !== 'speed');
 }
@@ -427,7 +430,7 @@ function pmCard(id) {
       <span class="grip" draggable="true" title="Drag to reorder">⋮⋮</span>
       <button class="chev" data-a="toggle" title="Collapse or expand">▾</button>
       <div class="pname"><span class="dot"></span><span class="ptitle"></span><span class="hint phost"></span></div>
-      <div class="psum hint"><span class="s-cur"></span><span class="s-loss"></span><span class="s-hops"></span></div>
+      <div class="psum hint"><span class="s-cur"></span><span class="s-loss"></span><span class="s-hops"></span><span class="s-cert"></span></div>
       <div class="row wrap pbtns">
         <span class="arrows"><button class="btn small" data-a="top" title="Move to top">⤒</button><button class="btn small" data-a="up" title="Move up">▲</button><button class="btn small" data-a="down" title="Move down">▼</button><button class="btn small" data-a="bottom" title="Move to bottom">⤓</button></span>
         <button class="btn small" data-a="rename" title="Rename">Rename</button>
@@ -569,6 +572,9 @@ async function pmUpdate(id, redraw) {
   const downWord = s.kind === 'ping' ? 'no reply' : 'down';
   const cur = s.paused ? 'paused' : s.state === 'down' ? downWord : s.state === 'unresolved' ? 'not found' : (s.last != null ? fmtMs(s.last) : '…');
   $('.s-cur', el).textContent = cur;
+  const cd = s.certDays, ce = $('.s-cert', el);   // https checks: warn while the certificate is close to expiring
+  ce.textContent = cd == null || cd > 30 ? '' : cd < 0 ? 'certificate expired' : `certificate expires in ${cd} day${cd === 1 ? '' : 's'}`;
+  ce.className = 's-cert' + (cd != null && cd <= 14 ? ' bad' : ' warn');
   $('.s-loss', el).textContent = s.sent ? (s.kind === 'ping' ? `${fmtPct(s.lossPct)} lost` : `${fmtPct(s.uptimePct)} up`) : '';
   const hopCount = (s.route || []).length;
   $('.s-hops', el).textContent = !s.hopsOn ? 'route off' : hopCount ? `${hopCount} hop${hopCount === 1 ? '' : 's'}${s.routeState === 'partial' ? ' (incomplete)' : ''}` : (s.routeState === 'discovering' ? 'finding route…' : '');

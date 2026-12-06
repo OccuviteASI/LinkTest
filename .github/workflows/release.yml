@@ -32,6 +32,7 @@ jobs:
           python -m py_compile build.py
           node --check ui/app.js
           node --check ui/tools.js
+          node --check ui/toolbox.js
       - name: API tests
         run: python -m unittest discover -s tests -v
 
