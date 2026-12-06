@@ -150,7 +150,7 @@ function scanStartPolling() {
 async function scanPoll() {
   const r = await api(`/api/scan/events?since=${SC.seq}`);
   if (r.error || !r.events) return;
-  if (r.events.some(e => e.type === 'done')) setTimeout(arpLoad, 500); // a scan fills the ARP table
+  if (r.events.some(e => e.type === 'done')) { setTimeout(arpLoad, 500); scanChangesLoad(); } // a scan fills the ARP table
   let changed = false;
   for (const e of r.events) {
     SC.seq = e.seq;
@@ -243,7 +243,7 @@ function scanRender() {
     return `<tr class="${h.alive ? '' : 'dim'} ${dupIps.length ? 'dup' : ''}" data-ip="${esc(h.ip)}"><td class="mono">${esc(h.ip)}${h.ip === (T.net && T.net.default.interface && T.net.default.interface.ip) ? '<span class="sub">this computer</span>' : ''}</td>` +
       `<td>${esc(h.hostname || '')}${h.hostname && h.nameSource ? `<span class="sub soft">${h.nameSource === 'netbios' ? 'NetBIOS name' : 'DNS name'}</span>` : ''}</td><td>${esc(h.vendor || '')}${h.mac ? `<span class="sub mono">${esc(h.mac)}${scanMacSrc(h)}</span>` : (h.alive && h.nb === 'nomac' ? '<span class="sub soft" title="The device answered NetBIOS but reported 00:00:00:00:00:00 as its address (Samba, many NAS boxes and Linux machines do this)">no MAC in its NetBIOS reply</span>' : h.alive && h.nb === 'none' ? '<span class="sub soft" title="NetBIOS (UDP 137) got no answer: the device does not run it, or a firewall blocks it from your subnet">no NetBIOS reply</span>' : '')}${dupIps.length ? `<span class="badge warn" title="The same hardware address answers for ${esc(dupIps.join(', '))}">⚠ also ${esc(dupIps.slice(0, 2).join(', '))}${dupIps.length > 2 ? ` +${dupIps.length - 2}` : ''}</span>` : ''}</td>` +
       `<td>${esc(ping)}</td><td>${ports || (h.alive ? '<span class="hint">none of the checked ports</span>' : '')}</td>` +
-      `<td class="rowbtns"><button class="btn small" data-act="watch" title="Add to Ping monitor">Watch</button><button class="btn small" data-act="arp" title="Hardware address details">ARP</button><button class="btn small" data-act="dns" title="Reverse DNS lookup">DNS</button></td></tr>`;
+      `<td class="rowbtns"><button class="btn small" data-act="watch" title="Add to Ping monitor">Watch</button><button class="btn small" data-act="arp" title="Hardware address details">ARP</button><button class="btn small" data-act="dns" title="Reverse DNS lookup">DNS</button>${h.mac ? '<button class="btn small" data-act="wake" title="Send a Wake-on-LAN signal to switch this device on">Wake</button>' : ''}</td></tr>`;
   }).join('');
   $('#scanEmpty').classList.toggle('hidden', rows.length > 0 || SC.running);
   scanNote(); scanDupWarn(); scanSettingsSum();
@@ -2039,6 +2039,7 @@ function wireTools() {
     if (b.dataset.act === 'watch') { showTab('pings'); $('#pingHost').value = ip; $('#pingLabel').value = h.hostname ? h.hostname.split('.')[0] : (h.vendor || ''); pmAdd(); }
     else if (b.dataset.act === 'arp') { $('#arpQ').value = ip; arpLookup(); $('#arpCard').scrollIntoView({ behavior: 'smooth', block: 'start' }); }
     else if (b.dataset.act === 'dns') { showTab('dns'); $('#dnsName').value = ip; dnsEnsureServers().then(dnsLookup); }
+    else if (b.dataset.act === 'wake') tbWakeFrom(h);
   });
   $('#scanUseNet').onclick = () => { const v = $('#scanNets').value; if (v) { $('#scanRange').value = v; toast(`Range set to ${v}`); } };
   // ARP / MAC tools

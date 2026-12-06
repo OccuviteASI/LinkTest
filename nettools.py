@@ -1597,6 +1597,7 @@ class Scanner:
         self.intercepted: set[int] = set()   # ports a middlebox answers for every address (DNS interception etc.)
         self.started_at = None
         self.finished_at = None
+        self.on_done = None                  # called with the scanner after a scan that was not cancelled
         self._thread = None
         self._cancel = threading.Event()
         self._executor = None
@@ -1782,6 +1783,11 @@ class Scanner:
                     for ip, h in self.hosts.items() if h.get("mac") or h.get("nb")}
             dups = self._dup_macs()
         self.log.push({"type": "arp", "hosts": macs, "dupMacs": dups, "macSources": self.mac_sources})
+        if not self._cancel.is_set() and self.on_done:
+            try:
+                self.on_done(self)          # the change log (scanlog.py); before "done" so the UI finds it ready
+            except Exception:
+                pass
         self.log.push({"type": "done", "cancelled": self._cancel.is_set(), "elapsed": round(elapsed, 1),
                        "alive": self.alive, "done": self.done, "total": self.total, "dupMacs": dups})
 

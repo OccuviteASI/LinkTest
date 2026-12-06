@@ -120,9 +120,14 @@ kept with a chart. **This connection** shows your public address and
 provider, adapter, router, name servers, DHCP lease (Windows) and a double-NAT
 check, and copies it all as text for a support ticket.
 
+The speed test can **repeat by itself** (every 15 minutes to once a day)
+while LinkTest is open, to chart the speed over the day.
+
 ### Toolbox
 
-Small one-off tools: **port checker** (is TCP/UDP port X open on host Y?),
+**Wake a computer** (Wake-on-LAN, also from a scanned device's Wake button)
+and **Who hands out addresses here?** (lists every DHCP server that answers;
+more than one is usually a rogue router). Small one-off tools: **port checker** (is TCP/UDP port X open on host Y?),
 **certificate checker** (who issued a site's certificate, when it expires,
 whether it is trusted), **subnet calculator**, and **who owns this address
 or domain** (the registries' RDAP service).

@@ -3,6 +3,27 @@
 All notable changes to LinkTest. The version number is defined once, in
 `linktest.py` (`VERSION`), and read by the UI and `build.py`.
 
+## 0.18.0 - 2026-12-06
+
+Four more tools.
+
+- **What changed since the last scan** (Scan tab): every finished scan is
+  remembered per range and compared with the previous one: new devices,
+  devices that stopped answering, an address that now belongs to a
+  different device (changed hardware address), changed names, and ports that
+  opened or closed. Earlier changes stay listed.
+- **Wake a computer** (Toolbox, and a Wake button on each scanned device
+  with a known hardware address): sends the Wake-on-LAN signal on every
+  network this computer is on, remembers computers by name, and can target
+  another network's broadcast address.
+- **Who hands out addresses here?** (Toolbox): asks for a DHCP offer and
+  lists every server that answers, with the address, router, name servers
+  and lease it would give. Two servers on one network is flagged as a likely
+  rogue. Nothing on the computer is changed.
+- **Repeat the internet speed test** by itself every 15 minutes to once a
+  day while LinkTest is open (also in the tray); the chart then shows how
+  the speed moves over the day.
+
 ## 0.17.0 - 2026-12-06
 
 Two new tabs, **Internet** and **Toolbox**, with six new tools.

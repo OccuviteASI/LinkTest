@@ -171,7 +171,9 @@ class InternetSpeed:
     """One test at a time, in a thread; the UI polls state(). Results are kept in inet_history.json."""
     KEEP = 2000
 
-    def __init__(self, state_dir: str):
+    def __init__(self, state_dir: str, settings: dict | None = None):
+        self.settings = settings if settings is not None else {}
+        self._sched_last = 0.0
         self.path = os.path.join(state_dir, "inet_history.json")
         self.lock = threading.Lock()
         self.thread: threading.Thread | None = None
@@ -186,11 +188,34 @@ class InternetSpeed:
         except (OSError, ValueError):
             pass
 
+        threading.Thread(target=self._scheduler, name="inet-schedule", daemon=True).start()
+
     def running(self) -> bool:
         return bool(self.thread and self.thread.is_alive())
 
+    # -- schedule: repeat the test every N minutes while LinkTest is running (also in the tray) --
+    def schedule_minutes(self) -> int:
+        try:
+            m = int(self.settings.get("inetScheduleMin") or 0)
+        except (TypeError, ValueError):
+            return 0
+        return m if 5 <= m <= 1440 else 0
+
+    def _last_run(self) -> float:
+        return max(self._sched_last, self.history[-1]["ts"] if self.history else 0.0)
+
+    def _scheduler(self) -> None:
+        while True:
+            time.sleep(20)
+            m = self.schedule_minutes()
+            if m and not self.running() and time.time() - self._last_run() >= m * 60:
+                self._sched_last = time.time()      # also when it fails: try again next interval, not every 20 s
+                self.start(source="schedule")
+
     def state(self) -> dict:
-        return {"running": self.running(), "live": dict(self.live), "last": self.last, "history": self.history[-200:]}
+        m = self.schedule_minutes()
+        return {"running": self.running(), "live": dict(self.live), "last": self.last, "history": self.history[-500:],
+                "scheduleMin": m, "nextAt": (self._last_run() or time.time()) + m * 60 if m else None}
 
     def start(self, seconds: float = 8.0, source: str = "manual") -> bool:
         if self.running():
@@ -380,6 +405,17 @@ def _inet_stop(h, app, body):
 def _inet_clear(h, app, body):
     app.inet.clear()
     return h._json({"ok": True})
+
+
+@routes.post("/api/inet/schedule")
+def _inet_schedule(h, app, body):
+    try:
+        m = int(body.get("minutes") or 0)
+    except (TypeError, ValueError):
+        m = 0
+    app.settings["inetScheduleMin"] = m if 5 <= m <= 1440 else 0
+    app.save_settings()
+    return h._json(app.inet.state())
 
 
 @routes.post("/api/whois")

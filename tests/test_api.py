@@ -146,6 +146,27 @@ class ApiTests(unittest.TestCase):
         st, d = self.srv.call("POST", "/api/whois", {"q": "192.168.1.1"})     # private: answered without the internet
         self.assertTrue(d["private"])
 
+    def test_wake_changes_schedule(self):
+        st, d = self.srv.call("POST", "/api/tool/wake", {"mac": "00-1a-2b-3c-4d-5e", "target": "127.0.0.1", "name": "pc", "remember": True})
+        self.assertEqual((st, d["mac"], d["saved"][0]["name"]), (200, "00:1A:2B:3C:4D:5E", "pc"))
+        self.assertEqual(self.srv.call("POST", "/api/tool/wake", {"mac": "nope"})[0], 400)
+        self.assertEqual(self.srv.call("POST", "/api/tool/wake/forget", {"mac": "00:1A:2B:3C:4D:5E"})[1]["saved"], [])
+        st, d = self.srv.call("GET", "/api/scan/changes?range=10.9.9.0/24")
+        self.assertEqual((st, d["known"]), (200, False))
+        self.assertEqual(self.srv.call("POST", "/api/inet/schedule", {"minutes": 60})[1]["scheduleMin"], 60)
+        self.assertEqual(self.srv.call("POST", "/api/inet/schedule", {"minutes": 0})[1]["scheduleMin"], 0)
+
+    def test_scan_change_log(self):
+        sys.path.insert(0, ROOT)
+        import scanlog
+        old = {"10.0.0.5": {"mac": "aa:aa:aa:aa:aa:05", "name": "pc5", "vendor": None, "ports": [3389]},
+               "10.0.0.9": {"mac": "aa:aa:aa:aa:aa:09", "name": "printer", "vendor": None, "ports": []}}
+        new = {"10.0.0.5": {"mac": "bb:bb:bb:bb:bb:05", "name": "pc5", "vendor": None, "ports": [3389, 80]},
+               "10.0.0.20": {"mac": None, "name": None, "vendor": None, "ports": []}}
+        d = scanlog.diff(old, new)
+        self.assertEqual(([x["ip"] for x in d["new"]], [x["ip"] for x in d["gone"]]), (["10.0.0.20"], ["10.0.0.9"]))
+        self.assertEqual(len(d["changed"][0]["what"]), 2)
+
     def test_page_and_assets(self):
         for path in ("/", "/ui/app.js", "/ui/tools.js", "/ui/toolbox.js", "/ui/style.css"):
             with urllib.request.urlopen(f"http://127.0.0.1:{self.srv.port}{path}", timeout=10) as r:

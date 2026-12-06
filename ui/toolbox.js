@@ -31,6 +31,9 @@ function inetRender() {
   const st = IN.state; if (!st) return;
   const live = st.live || {}, last = st.last, running = st.running;
   $('#inetGo').textContent = running ? 'Stop' : 'Start test';
+  if (document.activeElement !== $('#inetSchedule')) $('#inetSchedule').value = String(st.scheduleMin || 0);
+  $('#inetNext').classList.toggle('hidden', !st.scheduleMin);
+  if (st.scheduleMin) $('#inetNext').textContent = `Repeating by itself while LinkTest is open (also in the tray). Next test around ${new Date(st.nextAt * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}. Each test moves real data.`;
   $('#inetGo').classList.toggle('stop', running);
   $('#inetProgress').classList.toggle('hidden', !running);
   if (running) {
@@ -222,6 +225,95 @@ function wireToolbox() {
   ENTER_MAP.push(['#tbPortHost,#tbPortPorts', '#tbPortGo'], ['#tbCertHost', '#tbCertGo'], ['#tbSubnetIn,#tbSubnetOther', '#tbSubnetGo'], ['#tbWhoisIn', '#tbWhoisGo']);
 }
 
+/* ------------------------------------------------------------------------ */
+/* Toolbox: Wake-on-LAN, DHCP check                                         */
+/* ------------------------------------------------------------------------ */
+function tbWakeSaved(list) {
+  const box = $('#tbWakeSaved');
+  box.innerHTML = (list || []).length ? '<div class="hint" style="margin-bottom:4px">Remembered computers</div>' + list.map(w =>
+    `<div class="row wrap" data-mac="${esc(w.mac)}" style="margin:3px 0"><span style="min-width:150px;font-weight:600">${esc(w.name || 'Unnamed')}</span><span class="mono" style="min-width:140px">${esc(w.mac)}</span><button class="btn small" data-a="wake">Wake</button><button class="btn small ghost" data-a="forget">Forget</button></div>`).join('') : '';
+}
+
+async function tbWake(mac, name, remember) {
+  tbError('#tbWakeError', '');
+  const r = await api('/api/tool/wake', { mac, name, remember, target: $('#tbWakeTarget').value });
+  const note = $('#tbWakeNote');
+  if (r.error) { tbError('#tbWakeError', r.error); note.classList.add('hidden'); return; }
+  tbNote(note, 'good', `Wake-up signal sent to ${r.mac}`, `Sent on ${r.sentTo.join(', ')}. Give it up to a minute to start; LinkTest cannot see whether it worked, so use Watch in the Scan tab or the Ping monitor to check.`);
+  tbWakeSaved(r.saved);
+}
+
+function tbWakeFrom(h) {       // from a row in the Scan tab
+  showTab('toolbox');
+  const card = $('[data-collapse="tb.wake"]'); card.classList.remove('collapsed');
+  $('#tbWakeMac').value = h.mac || ''; $('#tbWakeName').value = h.hostname ? h.hostname.split('.')[0] : (h.vendor || h.ip || '');
+  card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+async function tbDhcp() {
+  tbError('#tbDhcpError', '');
+  const btn = $('#tbDhcpGo'), label = btn.textContent; btn.disabled = true; btn.textContent = 'Listening for 4 seconds…';
+  const r = await api('/api/tool/dhcp', {});
+  btn.disabled = false; btn.textContent = label;
+  const note = $('#tbDhcpNote'), wrap = $('#tbDhcpWrap');
+  if (r.error) { tbError('#tbDhcpError', r.error); note.classList.add('hidden'); wrap.classList.add('hidden'); return; }
+  tbNote(note, r.level, r.level === 'bad' ? 'More than one DHCP server' : r.level === 'good' ? 'All good' : 'No answer', r.text);
+  wrap.classList.toggle('hidden', !r.servers.length);
+  const lease = s => s == null ? '' : s >= 86400 ? `${+(s / 86400).toFixed(1)} days` : s >= 3600 ? `${+(s / 3600).toFixed(1)} hours` : `${Math.round(s / 60)} min`;
+  $('#tbDhcpTable tbody').innerHTML = r.servers.map(s => `<tr><td class="mono">${esc(s.server || s.from)}${s.serverMac ? `<span class="sub">${esc(s.serverMac)}${s.vendor ? ' · ' + esc(s.vendor) : ''}</span>` : ''}</td><td class="mono">${esc(s.offered)}${s.mask ? `<span class="sub">mask ${esc(s.mask)}</span>` : ''}</td><td class="mono">${esc(s.router || '')}</td><td class="mono">${(s.dns || []).map(esc).join('<br>')}</td><td>${lease(s.leaseSeconds)}${s.domain ? `<span class="sub">${esc(s.domain)}</span>` : ''}</td></tr>`).join('');
+}
+
+function wireStageC() {
+  $('#tbWakeGo').onclick = () => tbWake($('#tbWakeMac').value, $('#tbWakeName').value, true);
+  $('#tbWakeSaved').addEventListener('click', async ev => {
+    const b = ev.target.closest('button[data-a]'); if (!b) return;
+    const row = b.closest('[data-mac]'), mac = row.dataset.mac;
+    if (b.dataset.a === 'wake') tbWake(mac, row.firstChild.textContent, false);
+    else { const r = await api('/api/tool/wake/forget', { mac }); if (!r.error) tbWakeSaved(r.saved); }
+  });
+  $('#tbDhcpGo').onclick = tbDhcp;
+  $('#inetSchedule').onchange = async e => {
+    const r = await api('/api/inet/schedule', { minutes: +e.target.value });
+    if (r.error) toast(r.error); else { IN.state = r; inetRender(); if (+e.target.value) toast('LinkTest will repeat the test while it is open, also in the tray.'); }
+  };
+  ENTER_MAP.push(['#tbWakeMac,#tbWakeName,#tbWakeTarget', '#tbWakeGo']);
+}
+
+/* ------------------------------------------------------------------------ */
+/* Scan tab: what changed since the last scan of this range                 */
+/* ------------------------------------------------------------------------ */
+function scanChangeSet(d) {
+  const who = x => `<span class="mono">${esc(x.ip)}</span>${x.name ? ' ' + esc(x.name) : ''}${x.vendor ? ` <span class="soft">(${esc(x.vendor)})</span>` : ''}${x.mac ? ` <span class="mono soft">${esc(x.mac)}</span>` : ''}`;
+  const block = (cls, title, rows, fmt) => rows.length ? `<div class="tb-note ${cls}" style="margin-top:8px"><b>${title}</b>${rows.map(r => `<span>${fmt(r)}</span>`).join('')}</div>` : '';
+  return block('warn', `${d.new.length} new device${d.new.length === 1 ? '' : 's'}`, d.new, who) +
+    block('info', `${d.gone.length} no longer answering`, d.gone, who) +
+    block('bad', `${d.changed.length} changed`, d.changed, x => `${who(x)}: ${x.what.map(esc).join('; ')}`);
+}
+
+async function scanChangesLoad() {
+  const rng = ($('#scanRange').value || '').trim();
+  const r = await api('/api/scan/changes' + (rng ? '?range=' + encodeURIComponent(rng) : ''));
+  const card = $('#scanChangesCard');
+  if (r.error || !r.known) { card.classList.add('hidden'); return; }
+  card.classList.remove('hidden');
+  const d = r.latest;
+  if (!d) {
+    $('#scanChangesSum').textContent = 'first scan';
+    $('#scanChangesWhen').textContent = `This was the first scan of ${r.range} (${r.devices} device${r.devices === 1 ? '' : 's'} answered). Scan it again later and the differences are listed here: new devices, ones that disappeared, changed hardware addresses and ports.`;
+    $('#scanChangesBody').innerHTML = ''; $('#scanChangesOlderBox').classList.add('hidden'); return;
+  }
+  const n = d.new.length + d.gone.length + d.changed.length;
+  $('#scanChangesSum').textContent = n ? `${d.new.length} new, ${d.gone.length} gone, ${d.changed.length} changed` : 'nothing changed';
+  $('#scanChangesWhen').textContent = `Scan of ${r.range} on ${tbWhen(d.ts)}, compared with the one on ${tbWhen(d.prevTs)}.` + (d.portsCompared ? '' : ' The two scans checked different ports, so ports were not compared.');
+  $('#scanChangesBody').innerHTML = n ? scanChangeSet(d) : '<div class="tb-note good"><b>Nothing changed</b><span>The same devices answered, with the same hardware addresses, names and open ports.</span></div>';
+  const older = r.sets.slice(1).filter(x => x.new.length + x.gone.length + x.changed.length);
+  $('#scanChangesOlderBox').classList.toggle('hidden', !older.length);
+  $('#scanChangesOlder').innerHTML = older.slice(0, 15).map(x => `<div class="hint" style="margin-top:10px;font-weight:600">${esc(tbWhen(x.ts))}</div>${scanChangeSet(x)}`).join('');
+}
+
 TAB_HOOKS.internet = () => { inetPoll(); connLoad(false); };
+TAB_HOOKS.scan = scanChangesLoad;
+TAB_HOOKS.toolbox = async () => { if (!TB.wolLoaded) { TB.wolLoaded = true; const s = await api('/api/settings'); tbWakeSaved((s.settings || {}).wolSaved || []); } };
+wireStageC();
 wireInternet();
 wireToolbox();

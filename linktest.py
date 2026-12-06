@@ -29,14 +29,15 @@ from urllib.parse import parse_qs, urlparse
 import iperf_runner as ir
 import routes
 import inettools
+import scanlog
 import toolbox
 import nettools as nt
 import pcaptool as pc
 import wifiscan as ws
 
-FEATURE_MODULES = (inettools, toolbox)   # imported for the API routes they register
+FEATURE_MODULES = (inettools, scanlog, toolbox)   # imported for the API routes they register
 APP_NAME = "LinkTest"
-VERSION = "0.17.0"
+VERSION = "0.18.0"
 IS_WIN = os.name == "nt"
 IS_LINUX = sys.platform.startswith("linux")
 IS_MAC = sys.platform == "darwin"
@@ -213,7 +214,9 @@ class App:
         self.capture = pc.CaptureSession(self.state_dir, VERSION, self.settings, self.save_settings, self.netinfo,
                                          os.path.abspath(__file__))
         self.wifi = ws.WifiScanner(self.vendors)
-        self.inet = inettools.InternetSpeed(self.state_dir)
+        self.inet = inettools.InternetSpeed(self.state_dir, self.settings)
+        self.scanlog = scanlog.ScanLog(self.state_dir)
+        self.scanner.on_done = self.scanlog.record
 
     # -- iperf3 discovery ----------------------------------------------------
     def iperf_info(self, refresh: bool = False) -> dict:

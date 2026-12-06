@@ -363,6 +363,196 @@ def conn_info(app, with_public: bool = True) -> dict:
 
 
 # ----------------------------------------------------------------------------
+# Wake-on-LAN
+# ----------------------------------------------------------------------------
+def parse_mac(text: str) -> bytes:
+    hexs = "".join(c for c in str(text or "") if c in "0123456789abcdefABCDEF")
+    if len(hexs) != 12 or any(c not in "0123456789abcdefABCDEF:-. " for c in str(text).strip()):
+        raise ValueError("A hardware (MAC) address looks like 00:1A:2B:3C:4D:5E.")
+    return bytes.fromhex(hexs)
+
+
+def wake(mac_text: str, netinfo=None, target: str | None = None) -> dict:
+    """Send the Wake-on-LAN "magic packet" (6 x FF, then the MAC 16 times) as a broadcast on every
+    network this computer is on, to UDP ports 9 and 7. `target` sends to one address instead
+    (a directed broadcast such as 192.168.5.255, for a network behind a router that allows it)."""
+    mac = parse_mac(mac_text)
+    packet = b"\xff" * 6 + mac * 16
+    dests: list[tuple[str | None, str]] = []          # (local address to send from, destination)
+    if target:
+        try:
+            ipaddress.ip_address(target.strip())
+        except ValueError:
+            raise ValueError("The broadcast address is not a valid IP address.") from None
+        dests.append((None, target.strip()))
+    else:
+        for i in (netinfo.interfaces() if netinfo else []):
+            try:
+                net = ipaddress.ip_network(i.get("fullNetwork") or i.get("network"), strict=False)
+            except (ValueError, TypeError):
+                continue
+            if i.get("ip") and net.version == 4:
+                dests.append((i["ip"], str(net.broadcast_address)))
+                dests.append((i["ip"], "255.255.255.255"))
+        if not dests:
+            dests.append((None, "255.255.255.255"))
+    sent = []
+    for src, dst in dests:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+            if src:
+                try:
+                    s.bind((src, 0))                 # leave through that adapter
+                except OSError:
+                    pass
+            for port in (9, 7):
+                s.sendto(packet, (dst, port))
+            if dst not in sent:
+                sent.append(dst)
+        except OSError:
+            continue
+        finally:
+            s.close()
+    if not sent:
+        raise RuntimeError("The wake-up packet could not be sent on any network connection.")
+    return {"mac": ":".join(f"{b:02X}" for b in mac), "sentTo": sent}
+
+
+# ----------------------------------------------------------------------------
+# DHCP server check
+# ----------------------------------------------------------------------------
+DHCP_MAGIC = b"\x63\x82\x53\x63"
+
+
+def dhcp_discover_packet(xid: int, mac: bytes) -> bytes:
+    # BOOTP request, Ethernet, broadcast flag set so every server answers to 255.255.255.255
+    head = bytes([1, 1, 6, 0]) + xid.to_bytes(4, "big") + b"\0\0" + b"\x80\x00" + b"\0" * 16 + mac + b"\0" * 10
+    head += b"\0" * 192 + DHCP_MAGIC
+    opts = bytes([53, 1, 1]) + bytes([61, 7, 1]) + mac + bytes([55, 6, 1, 3, 6, 15, 51, 54]) + b"\xff"
+    return head + opts
+
+
+def parse_dhcp_reply(data: bytes, xid: int | None = None) -> dict | None:
+    if len(data) < 240 or data[0] != 2 or data[236:240] != DHCP_MAGIC:
+        return None
+    if xid is not None and int.from_bytes(data[4:8], "big") != xid:
+        return None
+    ip4 = lambda b: ".".join(str(x) for x in b[:4])
+    out = {"offered": ip4(data[16:20]), "type": None, "server": None}
+    i = 240
+    while i < len(data):
+        code = data[i]
+        if code == 255:
+            break
+        if code == 0:
+            i += 1
+            continue
+        if i + 1 >= len(data):
+            break
+        ln = data[i + 1]
+        v = data[i + 2:i + 2 + ln]
+        if code == 53 and v:
+            out["type"] = {2: "offer", 5: "ack", 6: "nak"}.get(v[0], str(v[0]))
+        elif code == 54 and ln >= 4:
+            out["server"] = ip4(v)
+        elif code == 1 and ln >= 4:
+            out["mask"] = ip4(v)
+        elif code == 3 and ln >= 4:
+            out["router"] = ip4(v)
+        elif code == 6 and ln >= 4:
+            out["dns"] = [ip4(v[k:k + 4]) for k in range(0, ln - 3, 4)]
+        elif code == 51 and ln == 4:
+            out["leaseSeconds"] = int.from_bytes(v, "big")
+        elif code == 15:
+            out["domain"] = v.rstrip(b"\0").decode("ascii", "replace")
+        i += 2 + ln
+    return out
+
+
+def dhcp_check(netinfo, wait: float = 4.0, vendors=None, _dest: tuple | None = None, _port: int = 68) -> dict:
+    """Ask "is there a DHCP server?" on every network connection and list everyone who offers an address.
+
+    Nothing is taken: only DISCOVER is sent, and the offers are left to expire. More than one
+    server on the same network usually means a rogue router handing out wrong addresses."""
+    import os as _os
+    try:
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+        sock.bind(("", _port))
+    except PermissionError:
+        raise RuntimeError("Listening for DHCP answers (UDP port 68) needs administrator rights on this system. "
+                           "On Linux, run LinkTest with sudo for this one check.") from None
+    except OSError as e:
+        raise RuntimeError(f"Could not listen for DHCP answers on UDP port 68 ({e.strerror or e}).") from None
+    xid = int.from_bytes(_os.urandom(4), "big")
+    ifaces = [i for i in netinfo.interfaces() if i.get("ip")]
+    arp = {}
+    try:
+        primary_mac = next((i["mac"] for i in ifaces if i.get("primary") and i.get("mac")), None)
+        mac = parse_mac(primary_mac) if primary_mac else b"\x02" + _os.urandom(5)     # locally administered
+        packet = dhcp_discover_packet(xid, mac)
+        sent = 0
+        for i in ifaces or [{"ip": None}]:
+            s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            try:
+                s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+                try:
+                    s.bind((i["ip"] or "", _port))
+                except OSError:
+                    s.bind((i["ip"] or "", 0))
+                s.sendto(packet, _dest or ("255.255.255.255", 67))
+                sent += 1
+            except OSError:
+                pass
+            finally:
+                s.close()
+        if not sent:
+            raise RuntimeError("The DHCP request could not be sent on any network connection.")
+        servers: dict[str, dict] = {}
+        end = time.time() + wait
+        while True:
+            left = end - time.time()
+            if left <= 0:
+                break
+            sock.settimeout(left)
+            try:
+                data, addr = sock.recvfrom(2048)
+            except socket.timeout:
+                break
+            except OSError:
+                continue
+            r = parse_dhcp_reply(data, xid)
+            if r and r.get("type") in ("offer", "ack"):
+                key = r.get("server") or addr[0]
+                r["from"] = addr[0]
+                servers.setdefault(key, r)
+        try:
+            arp = netinfo.arp_table()
+        except Exception:
+            arp = {}
+    finally:
+        sock.close()
+    rows = []
+    for key, r in servers.items():
+        m = arp.get(key) or arp.get(r["from"])
+        r["serverMac"] = m
+        r["vendor"] = vendors.lookup(m) if (vendors and m) else None
+        rows.append(r)
+    if not rows:
+        level, text = "warn", ("No DHCP server answered. If this computer has a working address it is set by hand, "
+                               "a firewall on this computer hid the answer, or the server only answers known devices.")
+    elif len(rows) == 1:
+        level, text = "good", f"One DHCP server answered ({rows[0].get('server') or rows[0]['from']}), as it should be."
+    else:
+        level, text = "bad", (f"{len(rows)} DHCP servers answered. Unless you set up two on purpose, one of them is a rogue "
+                              "(often a second router plugged in the wrong way round) and will hand devices wrong addresses.")
+    return {"servers": rows, "level": level, "text": text}
+
+
+# ----------------------------------------------------------------------------
 # Routes
 # ----------------------------------------------------------------------------
 @routes.post("/api/tool/port")
@@ -378,6 +568,29 @@ def _cert(h, app, body):
 @routes.post("/api/tool/subnet")
 def _subnet(h, app, body):
     return h._json(subnet_calc(body.get("text"), body.get("other") or ""))
+
+
+@routes.post("/api/tool/wake")
+def _wake(h, app, body):
+    res = wake(body.get("mac"), app.netinfo, (body.get("target") or "").strip() or None)
+    name = str(body.get("name") or "").strip()[:60]
+    if body.get("remember"):
+        saved = [w for w in (app.settings.get("wolSaved") or []) if w.get("mac") != res["mac"]]
+        app.settings["wolSaved"] = ([{"mac": res["mac"], "name": name}] + saved)[:30]
+        app.save_settings()
+    return h._json({**res, "saved": app.settings.get("wolSaved") or []})
+
+
+@routes.post("/api/tool/wake/forget")
+def _wake_forget(h, app, body):
+    app.settings["wolSaved"] = [w for w in (app.settings.get("wolSaved") or []) if w.get("mac") != body.get("mac")]
+    app.save_settings()
+    return h._json({"saved": app.settings["wolSaved"]})
+
+
+@routes.post("/api/tool/dhcp")
+def _dhcp(h, app, body):
+    return h._json(dhcp_check(app.netinfo, vendors=app.vendors))
 
 
 @routes.get("/api/conninfo")
