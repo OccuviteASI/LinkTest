@@ -122,7 +122,7 @@ def exe_in_use(path: str) -> bool:
 def write_build_info(ver: str) -> str:
     """build_info.json, bundled into the executable: which version and commit it is (shown in
     Settings > Updates)."""
-    info = {"version": ver, **git_info(), "source": HERE, "python": sys.executable, "tag": TAG,
+    info = {"version": ver, **git_info(), "tag": TAG,
             "built": time.strftime("%Y-%m-%dT%H:%M:%S")}
     path = os.path.join(WORK, "build_info.json")
     with open(path, "w", encoding="utf-8") as f:
@@ -139,7 +139,7 @@ def pyinstaller_cmd(console: bool, onedir: bool, binaries: list[str]) -> list[st
            "--add-data", os.path.join(HERE, "CHANGELOG.md") + SEP + ".",
            "--add-data", os.path.join(WORK, "build_info.json") + SEP + ".",
            "--hidden-import", "pcaplogs", "--hidden-import", "pcapproto", "--hidden-import", "zeek_tables",
-           "--hidden-import", "tray", "--hidden-import", "selfupdate", "--hidden-import", "autostart", "--hidden-import", "PIL.Image", "--hidden-import", "PIL.ImageDraw",
+           "--hidden-import", "tray", "--hidden-import", "routes", "--hidden-import", "selfupdate", "--hidden-import", "autostart", "--hidden-import", "PIL.Image", "--hidden-import", "PIL.ImageDraw",
            "--exclude-module", "tkinter", "--exclude-module", "unittest",
            "--exclude-module", "webview.platforms.cef", "--exclude-module", "webview.platforms.android",
            "--exclude-module", "webview.platforms.mshtml"]

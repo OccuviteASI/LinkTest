@@ -1163,12 +1163,6 @@ class SshApp(App):
         return None
 
     @staticmethod
-    def _proto_ver(banner):
-        if not banner:
-            return None
-        return banner[4:].split("-", 1)[0]
-
-    @staticmethod
     def _kexinit(payload):
         lists = []
         off = 17
@@ -2814,7 +2808,7 @@ class Analyzer:
                 app.data(o, d)
 
     def _detect(self, c: Conn):
-        rp, op = c.resp_p, c.orig_p
+        rp = c.resp_p
         first_o = b"".join(d for o, d in c.dpd_chunks if o)[:2048]
         first_r = b"".join(d for o, d in c.dpd_chunks if not o)[:2048]
         if first_o.startswith(b"SSH-") or first_r.startswith(b"SSH-"):

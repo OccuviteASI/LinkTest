@@ -369,6 +369,8 @@ async function pmLoad() {
 
 async function pmPoll() {
   if (!PM.loaded) return;
+  // Hidden (tray / minimized): still poll so the outage sound works, but every 5 s instead of every second
+  if (document.hidden && (PM.tick = (PM.tick || 0) + 1) % 5) return;
   const r = await api(`/api/pings/samples?since=${PM.seq}`);
   if (r.error || !r.events) return;
   const touched = new Set();
@@ -825,7 +827,6 @@ const PC = { ifaces: [], engines: null, loaded: false, seq: 0, running: false, i
   proto: 'any', duration: 60, viewId: null, view: null, filter: { proto: '', host: '', port: '', q: '' }, offset: 0, total: 0, sel: null, wireshark: false };
 const PROTO_COLORS = { DNS: '#0b6ef5', mDNS: '#4d8ff7', LLMNR: '#4d8ff7', HTTP: '#1a9e5c', TLS: '#3cc47c', QUIC: '#7bd7a3', TCP: '#8a93a6', UDP: '#c7a300', ICMP: '#d7860a',
   ICMPv6: '#f0a52e', ARP: '#9b59b6', DHCP: '#e67e22', NTP: '#b8b8b8', SSDP: '#95a5a6', NBNS: '#7f8c8d', iperf3: '#ef8a1c', IPv4: '#6f788c', IPv6: '#6f788c', Other: '#5d667a' };
-const fmtBytesShort = b => fmtBytes(b);
 const pcTime = (ts, t0) => (ts - t0).toFixed(3) + ' s';
 const fmtDurS = s => s == null ? '—' : s < 60 ? `${Math.round(s)} s` : s < 3600 ? `${Math.floor(s / 60)} min ${Math.round(s % 60)} s` : `${Math.floor(s / 3600)} h ${Math.floor(s % 3600 / 60)} min`;
 
@@ -1686,6 +1687,7 @@ function wfToggle() {
   wfRenderToggle();
 }
 async function wfPoll() {
+  if (document.hidden) return;
   const r = await api('/api/wifi/state');
   if (r.error && !r.rows) return;
   WF.rows = r.rows || []; WF.connected = r.connected; WF.hint = r.hint || {}; WF.lastScan = r.lastScan || WF.lastScan;

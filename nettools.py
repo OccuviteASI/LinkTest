@@ -881,10 +881,6 @@ def tcp_probe(ip: str, ports: list[int], timeout_ms: int = 500) -> dict[int, str
     return out
 
 
-def tcp_open_ports(ip: str, ports: list[int], timeout_ms: int = 500) -> list[int]:
-    return [p for p, st in tcp_probe(ip, ports, timeout_ms).items() if st == "open"]
-
-
 # ----------------------------------------------------------------------------
 # MAC vendors
 # ----------------------------------------------------------------------------
@@ -1396,7 +1392,7 @@ class DnsClient:
             off += 1
             if ln == 0:
                 break
-            labels.append(msg[off:off + ln].decode("idna", "replace") if False else msg[off:off + ln].decode("ascii", "replace"))
+            labels.append(msg[off:off + ln].decode("ascii", "replace"))
             off += ln
         return ".".join(labels), (end if end is not None else off)
 
@@ -2049,11 +2045,6 @@ def tcp_check(ip: str, port: int, timeout_ms: int) -> CheckResult:
         if code in _REFUSED:
             return CheckResult("refused", None, f"port {port} refused the connection (nothing listening)", None)
         return CheckResult("error", None, str(e), None)
-
-
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None
 
 
 _HTTP_OPENER = urllib.request.build_opener(urllib.request.HTTPSHandler(context=ssl.create_default_context()))

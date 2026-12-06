@@ -27,12 +27,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 import iperf_runner as ir
+import routes
 import nettools as nt
 import pcaptool as pc
 import wifiscan as ws
 
 APP_NAME = "LinkTest"
-VERSION = "0.16.2"
+VERSION = "0.16.3"
 IS_WIN = os.name == "nt"
 IS_LINUX = sys.platform.startswith("linux")
 IS_MAC = sys.platform == "darwin"
@@ -84,7 +85,7 @@ def build_info() -> dict:
         else:
             here = os.path.dirname(os.path.abspath(__file__))
             info = {"commit": _git(here, "rev-parse", "HEAD"), "branch": _git(here, "rev-parse", "--abbrev-ref", "HEAD"),
-                    "source": here, "python": sys.executable, "frozen": False}
+                    "frozen": False}
         _BUILD_INFO = info
     return _BUILD_INFO
 
@@ -650,7 +651,7 @@ class Handler(BaseHTTPRequestHandler):
         mode, why = app.update_mode()
         py = mode is not None
         return {"version": VERSION, "commit": (b.get("commit") or "")[:7], "branch": b.get("branch") or "",
-                "frozen": bool(b.get("frozen")), "built": b.get("built"), "source": b.get("source") or "",
+                "frozen": bool(b.get("frozen")), "built": b.get("built"),
                 "canUpdate": py, "mode": mode, "why": why, "info": app.update_info,
                 "progress": app.update_progress,
                 "tray": app.tray_ok(), "trayMenu": bool(app.tray and app.tray.has_menu), "windowed": app.windowed,
@@ -676,400 +677,612 @@ class Handler(BaseHTTPRequestHandler):
         }
 
     # -- routes --------------------------------------------------------------
+    # One function per route, registered in routes.GET / routes.POST (see the "API routes" section
+    # below and the feature modules that register their own).
     def do_GET(self):
         u = urlparse(self.path)
-        q = parse_qs(u.query)
         p = u.path
-        app = self.app
         if p.startswith("/api/") and not self._api_allowed():
             return self._refuse()
         if p == "/" or p == "/index.html":
             return self._static("index.html")
         if p.startswith("/ui/"):
             return self._static(p[4:])
-        if p == "/api/ping":
-            return self._json({"app": APP_NAME, "version": VERSION})
-        if p == "/api/status":
-            return self._json(self._status())
-        if p == "/api/events":
-            try:
-                since = int(q.get("since", ["0"])[0])
-            except ValueError:
-                since = 0
-            return self._json({"events": app.runner.since(since), "seq": app.runner.seq,
-                               "running": app.runner.running()})
-        if p == "/api/settings":
-            return self._json({"settings": app.settings})
-        if p == "/api/update/status":
-            return self._json(self._update_status())
-        if p == "/api/history":
-            with app.lock:
-                hist = list(reversed(app.history))
-            return self._json({"history": hist})
-        # -- network tools --
-        try:
-            if p == "/api/net/info":
-                if q.get("refresh"):
-                    app.netinfo.refresh()
-                return self._json({"interfaces": app.netinfo.interfaces(), "dnsServers": app.netinfo.dns_servers(),
-                                   "default": app.netinfo.default_scan_range(),
-                                   "pinger": getattr(app.pinger, "name", None),
-                                   "defaultPorts": [{"port": k, "name": v} for k, v in nt.DEFAULT_PORTS.items()],
-                                   "portPresets": nt.port_presets(),
-                                   "portNames": nt.PORT_NAMES})
-            if p == "/api/scan/events":
-                since = int(q.get("since", ["0"])[0] or 0)
-                return self._json({"events": app.scanner.log.since(since), "seq": app.scanner.log.seq,
-                                   "running": app.scanner.running()})
-            if p == "/api/scan/state":
-                return self._json(app.scanner.state())
-            if p == "/api/scan/csv":
-                return self._json({"name": f"LinkTest-scan-{time.strftime('%Y-%m-%d-%H-%M')}.csv", "text": app.scanner.csv()})
-            if p == "/api/pings/targets":
-                n = int(q.get("recent", ["2000"])[0] or 2000)
-                return self._json({"targets": [{**t.stats(hop_samples=True), "recent": t.recent(n)} for t in
-                                               app.monitor.sorted_targets()],
-                                   "seq": app.monitor.log.seq, "outageThreshold": app.monitor.outage_threshold,
-                                   "retentionDays": app.monitor.retention_days})
-            if p == "/api/pings/samples":
-                since = int(q.get("since", ["0"])[0] or 0)
-                return self._json({"events": app.monitor.log.since(since), "seq": app.monitor.log.seq,
-                                   "stats": app.monitor.snapshot()})
-            if p == "/api/pings/history":
-                return self._json(app.monitor.history(q.get("id", [""])[0], float(q.get("hours", ["1"])[0])))
-            if p == "/api/pings/csv":
-                tid = q.get("id", [""])[0]
-                days = int(q.get("days", ["1"])[0] or 1)
-                t = app.monitor.get(tid)
-                safe = re.sub(r"[^A-Za-z0-9._-]+", "-", t.label or t.host)[:40]
-                return self._json({"name": f"LinkTest-ping-{safe}-{time.strftime('%Y-%m-%d')}.csv",
-                                   "text": app.monitor.csv_export(tid, days)})
-            if p == "/api/dns/servers":
-                return self._json({**app.dns.servers(), "custom": app.settings.get("dnsCustomServers") or []})
-            if p == "/api/arp":
-                with app.scanner.lock:
-                    hosts = dict(app.scanner.hosts)
-                rep = nt.arp_report(app.netinfo, app.vendors, hosts)
-                rep["commands"] = nt.arp_command_templates()
-                rep["isAdmin"] = nt._is_admin()
-                return self._json(rep)
-            # -- wi-fi --
-            if p == "/api/wifi/state":
-                if q.get("start"):
-                    app.wifi.start()
-                return self._json(app.wifi.state())
-            if p == "/api/wifi/history":
-                ids = [b.strip().lower() for b in q.get("bssid", [""])[0].split(",") if b.strip()][:12]
-                return self._json({"history": app.wifi.history_for(ids)})
-            if p == "/api/wifi/csv":
-                return self._json({"name": f"LinkTest-wifi-{time.strftime('%Y-%m-%d-%H-%M')}.csv", "text": app.wifi.csv()})
-            if p == "/api/changelog":
-                path = os.path.join(resource_dir(), "CHANGELOG.md")
-                try:
-                    with open(path, encoding="utf-8") as f:
-                        text = f.read()
-                except OSError:
-                    text = "Release notes are not available in this build."
-                return self._json({"version": VERSION, "markdown": text})
-            # -- packet capture --
-            if p == "/api/pcap/interfaces":
-                return self._json({"interfaces": app.capture.interfaces(), "engines": app.capture.engine_info(),
-                                   "last": app.settings.get("captureOpts") or {}})
-            if p == "/api/pcap/status":
-                since = int(q.get("since", ["0"])[0] or 0)
-                return self._json({"events": app.capture.log.since(since), "state": app.capture.state()})
-            if p == "/api/pcap/list":
-                return self._json({"captures": app.capture.list(), "wireshark": bool(pc.find_wireshark())})
-            if p == "/api/pcap/stats":
-                return self._json(app.capture.stats(q.get("id", [""])[0]))
-            if p == "/api/pcap/packets":
-                g = lambda k, d="": q.get(k, [d])[0]
-                return self._json(app.capture.packets(g("id"), proto=g("proto"), host=g("host"), port=g("port") or None, q=g("q"),
-                                                      conn=g("conn"), offset=max(0, int(g("offset", "0") or 0)),
-                                                      limit=max(1, min(500, int(g("limit", "500") or 500)))))
-            if p == "/api/pcap/analysis":
-                return self._json(app.capture.analysis(q.get("id", [""])[0]))
-            if p == "/api/pcap/log":
-                g = lambda k, d="": q.get(k, [d])[0]
-                return self._json(app.capture.log_rows(g("id"), g("log", "conn"), q=g("q"), uid=g("uid"), sort=g("sort"),
-                                                       desc=g("desc") == "1", offset=max(0, int(g("offset", "0") or 0)),
-                                                       limit=max(1, min(1000, int(g("limit", "200") or 200)))))
-            if p == "/api/pcap/log-text":
-                g = lambda k, d="": q.get(k, [d])[0]
-                cid, log, fmt = g("id"), g("log", "conn"), g("fmt", "zeek")
-                e = app.capture.entry(cid)
-                safe = re.sub(r"[^A-Za-z0-9._-]+", "-", e.get("name") or cid)[:50]
-                ext = "json" if fmt == "json" else "log"
-                return self._json({"name": f"{safe}-{log}.{ext}", "text": app.capture.log_text(cid, log, fmt)})
-            if p == "/api/pcap/packet":
-                return self._json(app.capture.packet(q.get("id", [""])[0], int(q.get("n", ["0"])[0] or 0)))
-            if p == "/api/pcap/csv":
-                g = lambda k, d="": q.get(k, [d])[0]
-                cid = g("id")
-                e = app.capture.entry(cid)
-                safe = re.sub(r"[^A-Za-z0-9._-]+", "-", e.get("name") or cid)[:50]
-                return self._json({"name": f"{safe}.csv", "text": app.capture.csv(cid, proto=g("proto"), host=g("host"), port=g("port") or None,
-                                                                                  q=g("q"), conn=g("conn"))})
-        except ValueError as e:
-            return self._json({"error": str(e)}, 400)
-        except Exception as e:
-            return self._json({"error": f"Unexpected problem: {e}"}, 500)
-        self.send_error(404)
+        return self._dispatch(routes.GET.get(p), p, parse_qs(u.query))
 
     def do_POST(self):
         p = urlparse(self.path).path
-        app = self.app
         body = self._body()
         if not self._api_allowed():
             return self._refuse()
+        return self._dispatch(routes.POST.get(p), p, body)
+
+    def _dispatch(self, fn, p: str, arg):
+        """Run a route; ValueError / RuntimeError are the user's to read, anything else is ours."""
+        if fn is None:
+            return self.send_error(404)
         try:
-            if p == "/api/heartbeat":
-                app.heartbeat()
-                return self._json({"ok": True})
-            if p == "/api/start":
-                info = app.iperf_info()
-                if not info["found"]:
-                    return self._json({"error": "iperf3 could not be started. See the setup box at the top."}, 400)
-                opts = body.get("opts") or {}
-                app.runner.start(info["path"], opts, info["features"], retry=body.get("retry"))
-                app.settings["lastOpts"] = opts
-                host = str(opts.get("host", "")).strip()
-                if opts.get("mode", "client") == "client" and host and not body.get("skipRecent"):
-                    # skipRecent: the UI sets it for the built-in public servers so they stay out of the Recent chips
-                    recent = [h for h in (app.settings.get("recentHosts") or []) if h.lower() != host.lower()]
-                    app.settings["recentHosts"] = ([host] + recent)[:5]
-                app.save_settings()
-                return self._json({"ok": True, "cmd": app.runner.cmd})
-            if p == "/api/stop":
-                return self._json({"ok": True, "stopped": app.runner.stop()})
-            if p == "/api/preview":
-                info = app.iperf_info()
-                exe = info["path"] or ir.EXE
-                try:
-                    args = ir.build_args(body.get("opts") or {}, info.get("features") or
-                                         ir.features_for((3, 17, 0)))
-                except ValueError as e:
-                    return self._json({"error": str(e)})
-                return self._json({"cmd": ir.quote_cmd([os.path.basename(exe)] + args)})
-            if p == "/api/settings":
-                patch = body.get("patch") or {}
-                app.settings.update(patch)
-                app.save_settings()
-                if app.tray and ("trayClose" in patch or "trayMinimize" in patch):
-                    app.tray.refresh()   # the tray menu's check marks follow Settings
-                return self._json({"settings": app.settings})
-            if p == "/api/history/delete":
-                hid = body.get("id")
-                with app.lock:
-                    app.history = [h for h in app.history if h.get("id") != hid]
-                    app.save_history()
-                return self._json({"ok": True})
-            if p == "/api/history/rename":
-                hid = body.get("id")
-                label = str(body.get("label") or "").strip()[:80]
-                with app.lock:
-                    for h in app.history:
-                        if h.get("id") == hid:
-                            if label:
-                                h["label"] = label
-                            else:
-                                h.pop("label", None)
-                            break
-                    else:
-                        return self._json({"error": "That test no longer exists."}, 404)
-                    app.save_history()
-                return self._json({"ok": True, "label": label})
-            if p == "/api/history/clear":
-                with app.lock:
-                    app.history = []
-                    app.save_history()
-                return self._json({"ok": True})
-            if p == "/api/iperf/path":
-                path = str(body.get("path") or "").strip().strip('"')
-                if path and os.path.isdir(path):
-                    path = os.path.join(path, ir.EXE)
-                if not path or not os.path.isfile(path):
-                    return self._json({"error": "That file does not exist."}, 400)
-                if not ir.iperf_version(path):
-                    return self._json({"error": "That file does not look like a working iperf3."}, 400)
-                app.settings["iperfPath"] = path
-                app.save_settings()
-                return self._json({"ok": True, "iperf": app.iperf_info(refresh=True)})
-            if p == "/api/iperf/forget":
-                app.settings.pop("iperfPath", None)
-                app.save_settings()
-                return self._json({"ok": True, "iperf": app.iperf_info(refresh=True)})
-            if p == "/api/firewall":
-                try:
-                    port = int(body.get("port") or 5201)
-                except ValueError:
-                    port = 5201
-                return self._json({"ok": True, "result": ir.add_firewall_rules(port)})
-            if p == "/api/window":
-                return self._json({"ok": app.request_new_window()})
-            if p == "/api/update/check":
-                info = app.check_update(force=True)
-                return self._json({**self._update_status(), "error": info.get("error")})
-            if p == "/api/clipboard":
-                # Only LinkTest's own page: the custom header forces a CORS preflight from any other
-                # site, and the Host check stops DNS rebinding.
-                host = (self.headers.get("Host") or "").rsplit(":", 1)[0]
-                if (not self._same_origin() or self.headers.get("X-LinkTest") != "1"
-                        or host not in ("127.0.0.1", "localhost")):
-                    return self._json({"error": "Refused."}, 403)
-                return self._json({"text": read_clipboard()[:100_000]})
-            if p == "/api/autostart":
-                try:
-                    app.set_autostart(bool(body.get("on")))
-                except Exception as e:
-                    return self._json({"error": f"Could not change it: {e}"})
-                return self._json(self._update_status())
-            if p == "/api/update/prompted":
-                app.update_prompted = True
-                return self._json({"ok": True})
-            if p in ("/api/update/start", "/api/quit"):
-                if not self._same_origin():
-                    return self._json({"error": "Refused: not from LinkTest itself."}, 403)
-                if p == "/api/quit":
-                    threading.Timer(0.3, app.quit).start()
-                    return self._json({"ok": True})
-                return self._json(app.start_update())
-            if p == "/api/export":
-                name = str(body.get("name") or "").strip()
-                text = body.get("text")
-                if not _NAME_RE.fullmatch(name) or not isinstance(text, str):
-                    return self._json({"error": "Bad export request."}, 400)
-                if len(text) > 50_000_000:
-                    return self._json({"error": "That report is too large to save."}, 400)
-                if not app.windowed:
-                    return self._json({"error": "not-windowed"}, 400)
-                path = app.export_file(name, text)
-                if path is None:
-                    return self._json({"ok": False, "cancelled": True})
-                return self._json({"ok": True, "path": path})
-            # -- network tools --
-            if p == "/api/scan/start":
-                res = app.scanner.start(body)
-                app.settings.update(scanRange=body.get("range", ""), scanPorts=app.scanner.opts["ports"],
-                                    scanOpts={k: app.scanner.opts[k] for k in ("timeoutMs", "retries", "resolveNames", "portsOnSilent",
-                                                                               "remoteMacs", "snmpCommunity", "snmpRouters")})
-                app.save_settings()
-                return self._json({"ok": True, **res})
-            if p == "/api/scan/stop":
-                return self._json({"ok": True, "stopped": app.scanner.stop()})
-            if p == "/api/pings/add":
-                return self._json({"ok": True, "target": app.monitor.add(body)})
-            if p == "/api/pings/remove":
-                app.monitor.remove(str(body.get("id", "")), delete_files=bool(body.get("deleteFiles", True)))
-                return self._json({"ok": True})
-            if p == "/api/pings/pause":
-                return self._json({"ok": True, "target": app.monitor.pause(str(body.get("id", "")), bool(body.get("paused", True)))})
-            if p == "/api/pings/update":
-                return self._json({"ok": True, "target": app.monitor.update(str(body.get("id", "")), body)})
-            if p == "/api/pings/clear":
-                return self._json({"ok": True, "target": app.monitor.clear(str(body.get("id", "")))})
-            if p == "/api/pings/reorder":
-                ids = body.get("ids")
-                if not isinstance(ids, list):
-                    return self._json({"error": "Bad reorder request."}, 400)
-                return self._json({"ok": True, "targets": app.monitor.reorder(ids)})
-            if p == "/api/arp/cmd":
-                return self._json(nt.arp_command(str(body.get("action", "")), body.get("ip"), body.get("mac"), app.netinfo))
-            if p == "/api/arp/lookup":
-                with app.scanner.lock:
-                    hosts = dict(app.scanner.hosts)
-                return self._json({"ok": True, **nt.arp_lookup(str(body.get("q", "")), app.netinfo, app.vendors, app.pinger, app.dns, hosts,
-                                                                    community=(app.settings.get("scanOpts") or {}).get("snmpCommunity", "public"),
-                                                                    routers=(app.settings.get("scanOpts") or {}).get("snmpRouters") or [])})
-            # -- wi-fi --
-            if p == "/api/wifi/start":
-                app.wifi.start()
-                return self._json({"ok": True, "running": app.wifi.running(), "error": app.wifi.error or app.wifi.backend_error})
-            if p == "/api/wifi/stop":
-                app.wifi.stop()
-                return self._json({"ok": True})
-            if p == "/api/wifi/rescan":
-                app.wifi.rescan()
-                return self._json({"ok": True})
-            # -- packet capture --
-            if p == "/api/pcap/start":
-                return self._json({"ok": True, **app.capture.start(body)})
-            if p == "/api/pcap/stop":
-                return self._json({"ok": True, "stopped": app.capture.stop()})
-            if p == "/api/pcap/open":
-                if body.get("path"):
-                    e = app.capture.open_external(str(body["path"]))
-                else:
-                    e = app.capture.entry(str(body.get("id", "")))
-                return self._json({"ok": True, "capture": app.capture.stats(e["id"])})
-            if p == "/api/pcap/rename":
-                return self._json({"ok": True, "capture": app.capture.rename(str(body.get("id", "")), str(body.get("name", "")))})
-            if p == "/api/pcap/delete":
-                app.capture.delete(str(body.get("id", "")))
-                return self._json({"ok": True})
-            if p == "/api/pcap/wireshark":
-                return self._json({"ok": app.capture.open_in_wireshark(str(body.get("id", "")))})
-            if p == "/api/pcap/import":
-                if not app.windowed:
-                    return self._json({"error": "not-windowed"}, 400)
-                path = app.open_dialog(("Capture files (*.pcapng;*.pcap;*.cap)", "All files (*.*)"))
-                if not path:
-                    return self._json({"ok": False, "cancelled": True})
-                e = app.capture.open_external(path)
-                return self._json({"ok": True, "capture": app.capture.stats(e["id"])})
-            if p == "/api/pcap/export":
-                cid = str(body.get("id", ""))
-                e = app.capture.entry(cid)
-                if not app.windowed:
-                    return self._json({"error": "not-windowed", "path": app.capture.path_for(cid)}, 400)
-                safe = re.sub(r"[^A-Za-z0-9._ -]+", "-", e.get("name") or cid)[:60]
-                path = app.export_path(safe + ".pcapng", app.capture.path_for(cid))
-                if path is None:
-                    return self._json({"ok": False, "cancelled": True})
-                return self._json({"ok": True, "path": path})
-            if p == "/api/pcap/analyze":
-                return self._json({"ok": True, **app.capture.analyze(str(body.get("id", "")), bool(body.get("force")))})
-            if p == "/api/pcap/logs-export":
-                cid = str(body.get("id", ""))
-                fmt = "json" if body.get("format") == "json" else "zeek"
-                e = app.capture.entry(cid)
-                zpath = app.capture.logs_zip(cid, fmt)
-                safe = re.sub(r"[^A-Za-z0-9._ -]+", "-", e.get("name") or cid)[:60]
-                name = f"{safe}-{'zeek' if fmt == 'zeek' else 'json'}-logs.zip"
-                if not app.windowed:
-                    with open(zpath, "rb") as f:
-                        data = base64.b64encode(f.read()).decode()
-                    return self._json({"ok": True, "name": name, "b64": data, "path": zpath})
-                path = app.export_path(name, zpath)
-                if path is None:
-                    return self._json({"ok": False, "cancelled": True})
-                return self._json({"ok": True, "path": path})
-            if p == "/api/pings/collapse":
-                return self._json({"ok": True, "targets": app.monitor.set_collapsed_all(bool(body.get("collapsed", True)))})
-            if p == "/api/dns/lookup":
-                servers = body.get("servers")
-                if servers is not None and not isinstance(servers, list):
-                    servers = None
-                if servers:
-                    servers = [str(s).strip() for s in servers if str(s).strip()][:6]
-                res = app.dns.lookup(str(body.get("name", "")), str(body.get("type") or "A"), servers or None)
-                app.settings["dnsLastType"] = str(body.get("type") or "A")
-                custom = body.get("custom")
-                if isinstance(custom, list):
-                    app.settings["dnsCustomServers"] = [str(s).strip() for s in custom if str(s).strip()][:10]
-                app.save_settings()
-                return self._json({"ok": True, **res})
-            if p == "/api/quit":
-                self._json({"ok": True})
-                app.shutdown()
-                return
-        except ValueError as e:
+            return fn(self, self.app, arg)
+        except (ValueError, RuntimeError) as e:
             return self._json({"error": str(e)}, 400)
-        except RuntimeError as e:
-            return self._json({"error": str(e)}, 400)
-        except Exception as e:  # keep the UI informed rather than dropping the socket
+        except Exception as e:   # keep the UI informed rather than dropping the socket
             return self._json({"error": f"Unexpected problem: {e}"}, 500)
-        self.send_error(404)
+
+
+# ----------------------------------------------------------------------------
+# API routes: fn(h, app, q) for GET (q = parsed query), fn(h, app, body) for POST (body = JSON dict)
+# ----------------------------------------------------------------------------
+@routes.get("/api/ping")
+def _get_ping(h, app, q):
+    return h._json({"app": APP_NAME, "version": VERSION})
+
+
+@routes.get("/api/status")
+def _get_status(h, app, q):
+    return h._json(h._status())
+
+
+@routes.get("/api/events")
+def _get_events(h, app, q):
+    try:
+        since = int(q.get("since", ["0"])[0])
+    except ValueError:
+        since = 0
+    return h._json({"events": app.runner.since(since), "seq": app.runner.seq,
+                       "running": app.runner.running()})
+
+
+@routes.get("/api/settings")
+def _get_settings(h, app, q):
+    return h._json({"settings": app.settings})
+
+
+@routes.get("/api/update/status")
+def _get_update_status(h, app, q):
+    return h._json(h._update_status())
+
+
+@routes.get("/api/history")
+def _get_history(h, app, q):
+    with app.lock:
+        hist = list(reversed(app.history))
+    return h._json({"history": hist})
+
+
+@routes.get("/api/net/info")
+def _get_net_info(h, app, q):
+    if q.get("refresh"):
+        app.netinfo.refresh()
+    return h._json({"interfaces": app.netinfo.interfaces(), "dnsServers": app.netinfo.dns_servers(),
+                       "default": app.netinfo.default_scan_range(),
+                       "pinger": getattr(app.pinger, "name", None),
+                       "defaultPorts": [{"port": k, "name": v} for k, v in nt.DEFAULT_PORTS.items()],
+                       "portPresets": nt.port_presets(),
+                       "portNames": nt.PORT_NAMES})
+
+
+@routes.get("/api/scan/events")
+def _get_scan_events(h, app, q):
+    since = int(q.get("since", ["0"])[0] or 0)
+    return h._json({"events": app.scanner.log.since(since), "seq": app.scanner.log.seq,
+                       "running": app.scanner.running()})
+
+
+@routes.get("/api/scan/state")
+def _get_scan_state(h, app, q):
+    return h._json(app.scanner.state())
+
+
+@routes.get("/api/scan/csv")
+def _get_scan_csv(h, app, q):
+    return h._json({"name": f"LinkTest-scan-{time.strftime('%Y-%m-%d-%H-%M')}.csv", "text": app.scanner.csv()})
+
+
+@routes.get("/api/pings/targets")
+def _get_pings_targets(h, app, q):
+    n = int(q.get("recent", ["2000"])[0] or 2000)
+    return h._json({"targets": [{**t.stats(hop_samples=True), "recent": t.recent(n)} for t in
+                                   app.monitor.sorted_targets()],
+                       "seq": app.monitor.log.seq, "outageThreshold": app.monitor.outage_threshold,
+                       "retentionDays": app.monitor.retention_days})
+
+
+@routes.get("/api/pings/samples")
+def _get_pings_samples(h, app, q):
+    since = int(q.get("since", ["0"])[0] or 0)
+    return h._json({"events": app.monitor.log.since(since), "seq": app.monitor.log.seq,
+                       "stats": app.monitor.snapshot()})
+
+
+@routes.get("/api/pings/history")
+def _get_pings_history(h, app, q):
+    return h._json(app.monitor.history(q.get("id", [""])[0], float(q.get("hours", ["1"])[0])))
+
+
+@routes.get("/api/pings/csv")
+def _get_pings_csv(h, app, q):
+    tid = q.get("id", [""])[0]
+    days = int(q.get("days", ["1"])[0] or 1)
+    t = app.monitor.get(tid)
+    safe = re.sub(r"[^A-Za-z0-9._-]+", "-", t.label or t.host)[:40]
+    return h._json({"name": f"LinkTest-ping-{safe}-{time.strftime('%Y-%m-%d')}.csv",
+                       "text": app.monitor.csv_export(tid, days)})
+
+
+@routes.get("/api/dns/servers")
+def _get_dns_servers(h, app, q):
+    return h._json({**app.dns.servers(), "custom": app.settings.get("dnsCustomServers") or []})
+
+
+@routes.get("/api/arp")
+def _get_arp(h, app, q):
+    with app.scanner.lock:
+        hosts = dict(app.scanner.hosts)
+    rep = nt.arp_report(app.netinfo, app.vendors, hosts)
+    rep["commands"] = nt.arp_command_templates()
+    rep["isAdmin"] = nt._is_admin()
+    return h._json(rep)
+
+
+@routes.get("/api/wifi/state")
+def _get_wifi_state(h, app, q):
+    if q.get("start"):
+        app.wifi.start()
+    return h._json(app.wifi.state())
+
+
+@routes.get("/api/wifi/history")
+def _get_wifi_history(h, app, q):
+    ids = [b.strip().lower() for b in q.get("bssid", [""])[0].split(",") if b.strip()][:12]
+    return h._json({"history": app.wifi.history_for(ids)})
+
+
+@routes.get("/api/wifi/csv")
+def _get_wifi_csv(h, app, q):
+    return h._json({"name": f"LinkTest-wifi-{time.strftime('%Y-%m-%d-%H-%M')}.csv", "text": app.wifi.csv()})
+
+
+@routes.get("/api/changelog")
+def _get_changelog(h, app, q):
+    path = os.path.join(resource_dir(), "CHANGELOG.md")
+    try:
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+    except OSError:
+        text = "Release notes are not available in this build."
+    return h._json({"version": VERSION, "markdown": text})
+
+
+@routes.get("/api/pcap/interfaces")
+def _get_pcap_interfaces(h, app, q):
+    return h._json({"interfaces": app.capture.interfaces(), "engines": app.capture.engine_info(),
+                       "last": app.settings.get("captureOpts") or {}})
+
+
+@routes.get("/api/pcap/status")
+def _get_pcap_status(h, app, q):
+    since = int(q.get("since", ["0"])[0] or 0)
+    return h._json({"events": app.capture.log.since(since), "state": app.capture.state()})
+
+
+@routes.get("/api/pcap/list")
+def _get_pcap_list(h, app, q):
+    return h._json({"captures": app.capture.list(), "wireshark": bool(pc.find_wireshark())})
+
+
+@routes.get("/api/pcap/stats")
+def _get_pcap_stats(h, app, q):
+    return h._json(app.capture.stats(q.get("id", [""])[0]))
+
+
+@routes.get("/api/pcap/packets")
+def _get_pcap_packets(h, app, q):
+    g = lambda k, d="": q.get(k, [d])[0]
+    return h._json(app.capture.packets(g("id"), proto=g("proto"), host=g("host"), port=g("port") or None, q=g("q"),
+                                          conn=g("conn"), offset=max(0, int(g("offset", "0") or 0)),
+                                          limit=max(1, min(500, int(g("limit", "500") or 500)))))
+
+
+@routes.get("/api/pcap/analysis")
+def _get_pcap_analysis(h, app, q):
+    return h._json(app.capture.analysis(q.get("id", [""])[0]))
+
+
+@routes.get("/api/pcap/log")
+def _get_pcap_log(h, app, q):
+    g = lambda k, d="": q.get(k, [d])[0]
+    return h._json(app.capture.log_rows(g("id"), g("log", "conn"), q=g("q"), uid=g("uid"), sort=g("sort"),
+                                           desc=g("desc") == "1", offset=max(0, int(g("offset", "0") or 0)),
+                                           limit=max(1, min(1000, int(g("limit", "200") or 200)))))
+
+
+@routes.get("/api/pcap/log-text")
+def _get_pcap_log_text(h, app, q):
+    g = lambda k, d="": q.get(k, [d])[0]
+    cid, log, fmt = g("id"), g("log", "conn"), g("fmt", "zeek")
+    e = app.capture.entry(cid)
+    safe = re.sub(r"[^A-Za-z0-9._-]+", "-", e.get("name") or cid)[:50]
+    ext = "json" if fmt == "json" else "log"
+    return h._json({"name": f"{safe}-{log}.{ext}", "text": app.capture.log_text(cid, log, fmt)})
+
+
+@routes.get("/api/pcap/packet")
+def _get_pcap_packet(h, app, q):
+    return h._json(app.capture.packet(q.get("id", [""])[0], int(q.get("n", ["0"])[0] or 0)))
+
+
+@routes.get("/api/pcap/csv")
+def _get_pcap_csv(h, app, q):
+    g = lambda k, d="": q.get(k, [d])[0]
+    cid = g("id")
+    e = app.capture.entry(cid)
+    safe = re.sub(r"[^A-Za-z0-9._-]+", "-", e.get("name") or cid)[:50]
+    return h._json({"name": f"{safe}.csv", "text": app.capture.csv(cid, proto=g("proto"), host=g("host"), port=g("port") or None,
+                                                                      q=g("q"), conn=g("conn"))})
+
+
+@routes.post("/api/heartbeat")
+def _post_heartbeat(h, app, body):
+    app.heartbeat()
+    return h._json({"ok": True})
+
+
+@routes.post("/api/start")
+def _post_start(h, app, body):
+    info = app.iperf_info()
+    if not info["found"]:
+        return h._json({"error": "iperf3 could not be started. See the setup box at the top."}, 400)
+    opts = body.get("opts") or {}
+    app.runner.start(info["path"], opts, info["features"], retry=body.get("retry"))
+    app.settings["lastOpts"] = opts
+    host = str(opts.get("host", "")).strip()
+    if opts.get("mode", "client") == "client" and host and not body.get("skipRecent"):
+        # skipRecent: the UI sets it for the built-in public servers so they stay out of the Recent chips
+        recent = [h for h in (app.settings.get("recentHosts") or []) if h.lower() != host.lower()]
+        app.settings["recentHosts"] = ([host] + recent)[:5]
+    app.save_settings()
+    return h._json({"ok": True, "cmd": app.runner.cmd})
+
+
+@routes.post("/api/stop")
+def _post_stop(h, app, body):
+    return h._json({"ok": True, "stopped": app.runner.stop()})
+
+
+@routes.post("/api/preview")
+def _post_preview(h, app, body):
+    info = app.iperf_info()
+    exe = info["path"] or ir.EXE
+    try:
+        args = ir.build_args(body.get("opts") or {}, info.get("features") or
+                             ir.features_for((3, 17, 0)))
+    except ValueError as e:
+        return h._json({"error": str(e)})
+    return h._json({"cmd": ir.quote_cmd([os.path.basename(exe)] + args)})
+
+
+@routes.post("/api/settings")
+def _post_settings(h, app, body):
+    patch = body.get("patch") or {}
+    app.settings.update(patch)
+    app.save_settings()
+    if app.tray and ("trayClose" in patch or "trayMinimize" in patch):
+        app.tray.refresh()   # the tray menu's check marks follow Settings
+    return h._json({"settings": app.settings})
+
+
+@routes.post("/api/history/delete")
+def _post_history_delete(h, app, body):
+    hid = body.get("id")
+    with app.lock:
+        app.history = [h for h in app.history if h.get("id") != hid]
+        app.save_history()
+    return h._json({"ok": True})
+
+
+@routes.post("/api/history/rename")
+def _post_history_rename(h, app, body):
+    hid = body.get("id")
+    label = str(body.get("label") or "").strip()[:80]
+    with app.lock:
+        for h in app.history:
+            if h.get("id") == hid:
+                if label:
+                    h["label"] = label
+                else:
+                    h.pop("label", None)
+                break
+        else:
+            return h._json({"error": "That test no longer exists."}, 404)
+        app.save_history()
+    return h._json({"ok": True, "label": label})
+
+
+@routes.post("/api/history/clear")
+def _post_history_clear(h, app, body):
+    with app.lock:
+        app.history = []
+        app.save_history()
+    return h._json({"ok": True})
+
+
+@routes.post("/api/iperf/path")
+def _post_iperf_path(h, app, body):
+    path = str(body.get("path") or "").strip().strip('"')
+    if path and os.path.isdir(path):
+        path = os.path.join(path, ir.EXE)
+    if not path or not os.path.isfile(path):
+        return h._json({"error": "That file does not exist."}, 400)
+    if not ir.iperf_version(path):
+        return h._json({"error": "That file does not look like a working iperf3."}, 400)
+    app.settings["iperfPath"] = path
+    app.save_settings()
+    return h._json({"ok": True, "iperf": app.iperf_info(refresh=True)})
+
+
+@routes.post("/api/iperf/forget")
+def _post_iperf_forget(h, app, body):
+    app.settings.pop("iperfPath", None)
+    app.save_settings()
+    return h._json({"ok": True, "iperf": app.iperf_info(refresh=True)})
+
+
+@routes.post("/api/firewall")
+def _post_firewall(h, app, body):
+    try:
+        port = int(body.get("port") or 5201)
+    except ValueError:
+        port = 5201
+    return h._json({"ok": True, "result": ir.add_firewall_rules(port)})
+
+
+@routes.post("/api/window")
+def _post_window(h, app, body):
+    return h._json({"ok": app.request_new_window()})
+
+
+@routes.post("/api/update/check")
+def _post_update_check(h, app, body):
+    info = app.check_update(force=True)
+    return h._json({**h._update_status(), "error": info.get("error")})
+
+
+@routes.post("/api/clipboard")
+def _post_clipboard(h, app, body):
+    # Only LinkTest's own page: the custom header forces a CORS preflight from any other
+    # site, and the Host check stops DNS rebinding.
+    host = (h.headers.get("Host") or "").rsplit(":", 1)[0]
+    if (not h._same_origin() or h.headers.get("X-LinkTest") != "1"
+            or host not in ("127.0.0.1", "localhost")):
+        return h._json({"error": "Refused."}, 403)
+    return h._json({"text": read_clipboard()[:100_000]})
+
+
+@routes.post("/api/autostart")
+def _post_autostart(h, app, body):
+    try:
+        app.set_autostart(bool(body.get("on")))
+    except Exception as e:
+        return h._json({"error": f"Could not change it: {e}"})
+    return h._json(h._update_status())
+
+
+@routes.post("/api/update/prompted")
+def _post_update_prompted(h, app, body):
+    app.update_prompted = True
+    return h._json({"ok": True})
+
+
+@routes.post("/api/update/start")
+def _post_update_start(h, app, body):
+    return h._json(app.start_update())
+
+
+@routes.post("/api/quit")
+def _post_quit(h, app, body):
+    threading.Timer(0.3, app.quit).start()
+    return h._json({"ok": True})
+
+
+@routes.post("/api/export")
+def _post_export(h, app, body):
+    name = str(body.get("name") or "").strip()
+    text = body.get("text")
+    if not _NAME_RE.fullmatch(name) or not isinstance(text, str):
+        return h._json({"error": "Bad export request."}, 400)
+    if len(text) > 50_000_000:
+        return h._json({"error": "That report is too large to save."}, 400)
+    if not app.windowed:
+        return h._json({"error": "not-windowed"}, 400)
+    path = app.export_file(name, text)
+    if path is None:
+        return h._json({"ok": False, "cancelled": True})
+    return h._json({"ok": True, "path": path})
+
+
+@routes.post("/api/scan/start")
+def _post_scan_start(h, app, body):
+    res = app.scanner.start(body)
+    app.settings.update(scanRange=body.get("range", ""), scanPorts=app.scanner.opts["ports"],
+                        scanOpts={k: app.scanner.opts[k] for k in ("timeoutMs", "retries", "resolveNames", "portsOnSilent",
+                                                                   "remoteMacs", "snmpCommunity", "snmpRouters")})
+    app.save_settings()
+    return h._json({"ok": True, **res})
+
+
+@routes.post("/api/scan/stop")
+def _post_scan_stop(h, app, body):
+    return h._json({"ok": True, "stopped": app.scanner.stop()})
+
+
+@routes.post("/api/pings/add")
+def _post_pings_add(h, app, body):
+    return h._json({"ok": True, "target": app.monitor.add(body)})
+
+
+@routes.post("/api/pings/remove")
+def _post_pings_remove(h, app, body):
+    app.monitor.remove(str(body.get("id", "")), delete_files=bool(body.get("deleteFiles", True)))
+    return h._json({"ok": True})
+
+
+@routes.post("/api/pings/pause")
+def _post_pings_pause(h, app, body):
+    return h._json({"ok": True, "target": app.monitor.pause(str(body.get("id", "")), bool(body.get("paused", True)))})
+
+
+@routes.post("/api/pings/update")
+def _post_pings_update(h, app, body):
+    return h._json({"ok": True, "target": app.monitor.update(str(body.get("id", "")), body)})
+
+
+@routes.post("/api/pings/clear")
+def _post_pings_clear(h, app, body):
+    return h._json({"ok": True, "target": app.monitor.clear(str(body.get("id", "")))})
+
+
+@routes.post("/api/pings/reorder")
+def _post_pings_reorder(h, app, body):
+    ids = body.get("ids")
+    if not isinstance(ids, list):
+        return h._json({"error": "Bad reorder request."}, 400)
+    return h._json({"ok": True, "targets": app.monitor.reorder(ids)})
+
+
+@routes.post("/api/arp/cmd")
+def _post_arp_cmd(h, app, body):
+    return h._json(nt.arp_command(str(body.get("action", "")), body.get("ip"), body.get("mac"), app.netinfo))
+
+
+@routes.post("/api/arp/lookup")
+def _post_arp_lookup(h, app, body):
+    with app.scanner.lock:
+        hosts = dict(app.scanner.hosts)
+    return h._json({"ok": True, **nt.arp_lookup(str(body.get("q", "")), app.netinfo, app.vendors, app.pinger, app.dns, hosts,
+                                                        community=(app.settings.get("scanOpts") or {}).get("snmpCommunity", "public"),
+                                                        routers=(app.settings.get("scanOpts") or {}).get("snmpRouters") or [])})
+
+
+@routes.post("/api/wifi/start")
+def _post_wifi_start(h, app, body):
+    app.wifi.start()
+    return h._json({"ok": True, "running": app.wifi.running(), "error": app.wifi.error or app.wifi.backend_error})
+
+
+@routes.post("/api/wifi/stop")
+def _post_wifi_stop(h, app, body):
+    app.wifi.stop()
+    return h._json({"ok": True})
+
+
+@routes.post("/api/wifi/rescan")
+def _post_wifi_rescan(h, app, body):
+    app.wifi.rescan()
+    return h._json({"ok": True})
+
+
+@routes.post("/api/pcap/start")
+def _post_pcap_start(h, app, body):
+    return h._json({"ok": True, **app.capture.start(body)})
+
+
+@routes.post("/api/pcap/stop")
+def _post_pcap_stop(h, app, body):
+    return h._json({"ok": True, "stopped": app.capture.stop()})
+
+
+@routes.post("/api/pcap/open")
+def _post_pcap_open(h, app, body):
+    if body.get("path"):
+        e = app.capture.open_external(str(body["path"]))
+    else:
+        e = app.capture.entry(str(body.get("id", "")))
+    return h._json({"ok": True, "capture": app.capture.stats(e["id"])})
+
+
+@routes.post("/api/pcap/rename")
+def _post_pcap_rename(h, app, body):
+    return h._json({"ok": True, "capture": app.capture.rename(str(body.get("id", "")), str(body.get("name", "")))})
+
+
+@routes.post("/api/pcap/delete")
+def _post_pcap_delete(h, app, body):
+    app.capture.delete(str(body.get("id", "")))
+    return h._json({"ok": True})
+
+
+@routes.post("/api/pcap/wireshark")
+def _post_pcap_wireshark(h, app, body):
+    return h._json({"ok": app.capture.open_in_wireshark(str(body.get("id", "")))})
+
+
+@routes.post("/api/pcap/import")
+def _post_pcap_import(h, app, body):
+    if not app.windowed:
+        return h._json({"error": "not-windowed"}, 400)
+    path = app.open_dialog(("Capture files (*.pcapng;*.pcap;*.cap)", "All files (*.*)"))
+    if not path:
+        return h._json({"ok": False, "cancelled": True})
+    e = app.capture.open_external(path)
+    return h._json({"ok": True, "capture": app.capture.stats(e["id"])})
+
+
+@routes.post("/api/pcap/export")
+def _post_pcap_export(h, app, body):
+    cid = str(body.get("id", ""))
+    e = app.capture.entry(cid)
+    if not app.windowed:
+        return h._json({"error": "not-windowed", "path": app.capture.path_for(cid)}, 400)
+    safe = re.sub(r"[^A-Za-z0-9._ -]+", "-", e.get("name") or cid)[:60]
+    path = app.export_path(safe + ".pcapng", app.capture.path_for(cid))
+    if path is None:
+        return h._json({"ok": False, "cancelled": True})
+    return h._json({"ok": True, "path": path})
+
+
+@routes.post("/api/pcap/analyze")
+def _post_pcap_analyze(h, app, body):
+    return h._json({"ok": True, **app.capture.analyze(str(body.get("id", "")), bool(body.get("force")))})
+
+
+@routes.post("/api/pcap/logs-export")
+def _post_pcap_logs_export(h, app, body):
+    cid = str(body.get("id", ""))
+    fmt = "json" if body.get("format") == "json" else "zeek"
+    e = app.capture.entry(cid)
+    zpath = app.capture.logs_zip(cid, fmt)
+    safe = re.sub(r"[^A-Za-z0-9._ -]+", "-", e.get("name") or cid)[:60]
+    name = f"{safe}-{'zeek' if fmt == 'zeek' else 'json'}-logs.zip"
+    if not app.windowed:
+        with open(zpath, "rb") as f:
+            data = base64.b64encode(f.read()).decode()
+        return h._json({"ok": True, "name": name, "b64": data, "path": zpath})
+    path = app.export_path(name, zpath)
+    if path is None:
+        return h._json({"ok": False, "cancelled": True})
+    return h._json({"ok": True, "path": path})
+
+
+@routes.post("/api/pings/collapse")
+def _post_pings_collapse(h, app, body):
+    return h._json({"ok": True, "targets": app.monitor.set_collapsed_all(bool(body.get("collapsed", True)))})
+
+
+@routes.post("/api/dns/lookup")
+def _post_dns_lookup(h, app, body):
+    servers = body.get("servers")
+    if servers is not None and not isinstance(servers, list):
+        servers = None
+    if servers:
+        servers = [str(s).strip() for s in servers if str(s).strip()][:6]
+    res = app.dns.lookup(str(body.get("name", "")), str(body.get("type") or "A"), servers or None)
+    app.settings["dnsLastType"] = str(body.get("type") or "A")
+    custom = body.get("custom")
+    if isinstance(custom, list):
+        app.settings["dnsCustomServers"] = [str(s).strip() for s in custom if str(s).strip()][:10]
+    app.save_settings()
+    return h._json({"ok": True, **res})
+
 
 
 class QuietServer(ThreadingHTTPServer):

@@ -1,0 +1,165 @@
+"""API smoke tests: start LinkTest's server with a throw-away state folder and call its routes.
+
+    python -m unittest discover -s tests -v
+    python tests/test_api.py --dump out.json     (status + top-level keys of every route, to diff
+                                                  before / after a refactor)
+
+No network, iperf3 or admin rights needed; nothing is scanned or captured. The release workflow
+runs these before it publishes a build.
+"""
+from __future__ import annotations
+
+import json
+import os
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+import urllib.error
+import urllib.request
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+GET_ROUTES = [
+    "/api/ping", "/api/status", "/api/events?since=0", "/api/settings", "/api/update/status", "/api/history",
+    "/api/net/info", "/api/scan/events?since=0", "/api/scan/state", "/api/scan/csv", "/api/pings/targets",
+    "/api/pings/samples?since=0", "/api/dns/servers", "/api/arp", "/api/wifi/state", "/api/wifi/history",
+    "/api/wifi/csv", "/api/changelog", "/api/pcap/interfaces", "/api/pcap/status", "/api/pcap/list",
+]
+# (path, body, expected status)
+POST_ROUTES = [
+    ("/api/heartbeat", {}, 200), ("/api/stop", {}, 200), ("/api/preview", {"opts": {"host": "192.0.2.1"}}, 200),
+    ("/api/settings", {"patch": {"lastTab": "dns"}}, 200), ("/api/history/clear", {}, 200),
+    ("/api/history/delete", {"id": "nope"}, 200), ("/api/update/prompted", {}, 200),
+    ("/api/scan/stop", {}, 200), ("/api/pings/collapse", {"collapsed": False}, 200),
+    ("/api/pings/reorder", {"ids": []}, 200), ("/api/wifi/stop", {}, 200), ("/api/pcap/stop", {}, 200),
+    ("/api/arp/lookup", {"q": "127.0.0.1"}, 200), ("/api/export", {"name": "../x", "text": "a"}, 400),
+    ("/api/pcap/rename", {"id": "nope", "name": "x"}, 400), ("/api/nothing/here", {}, 404),
+]
+
+
+class Server:
+    def __init__(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        s = socket.socket()
+        s.bind(("127.0.0.1", 0))
+        self.port = s.getsockname()[1]
+        s.close()
+        env = dict(os.environ, XDG_CONFIG_HOME=self.tmp.name, LOCALAPPDATA=self.tmp.name, HOME=self.tmp.name)
+        self.proc = subprocess.Popen([sys.executable, os.path.join(ROOT, "linktest.py"), "--no-open", "--port",
+                                      str(self.port)], cwd=ROOT, env=env, stdout=subprocess.DEVNULL,
+                                     stderr=subprocess.DEVNULL)
+        for _ in range(100):
+            try:
+                self.call("GET", "/api/ping")
+                return
+            except OSError:
+                time.sleep(0.1)
+        raise RuntimeError("LinkTest did not start")
+
+    def call(self, method, path, body=None, headers=None):
+        """(status, parsed JSON or None)"""
+        data = json.dumps(body).encode() if body is not None else None
+        req = urllib.request.Request(f"http://127.0.0.1:{self.port}{path}", data=data, method=method,
+                                     headers={"Content-Type": "application/json", **(headers or {})})
+        try:
+            with urllib.request.urlopen(req, timeout=30) as r:
+                raw, status = r.read(), r.status
+        except urllib.error.HTTPError as e:
+            raw, status = e.read(), e.code
+        try:
+            return status, json.loads(raw.decode("utf-8"))
+        except ValueError:
+            return status, None
+
+    def stop(self):
+        self.proc.terminate()
+        try:
+            self.proc.wait(10)
+        except subprocess.TimeoutExpired:
+            self.proc.kill()
+        self.tmp.cleanup()
+
+
+class ApiTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.srv = Server()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.srv.stop()
+
+    def test_get_routes_answer_json(self):
+        for path in GET_ROUTES:
+            with self.subTest(path=path):
+                status, data = self.srv.call("GET", path)
+                self.assertEqual(status, 200, data)
+                self.assertIsInstance(data, dict)
+
+    def test_post_routes(self):
+        for path, body, want in POST_ROUTES:
+            with self.subTest(path=path):
+                status, data = self.srv.call("POST", path, body)
+                self.assertEqual(status, want, data)
+
+    def test_version_matches_source(self):
+        import re
+        src = open(os.path.join(ROOT, "linktest.py"), encoding="utf-8").read()
+        ver = re.search(r'^VERSION\s*=\s*"([^"]+)"', src, re.M).group(1)
+        self.assertEqual(self.srv.call("GET", "/api/ping")[1]["version"], ver)
+        self.assertIn(f"## {ver} ", open(os.path.join(ROOT, "CHANGELOG.md"), encoding="utf-8").read(),
+                      "CHANGELOG.md has no section for this VERSION")
+
+    def test_only_own_page_may_call_the_api(self):
+        port = self.srv.port
+        refused = [
+            ("POST", "/api/settings", {"patch": {"iperfPath": "/x"}}, {"Origin": "http://evil.example", "Content-Type": "text/plain"}),
+            ("POST", "/api/stop", {}, {"Origin": "null"}),
+            ("GET", "/api/settings", None, {"Host": f"evil.example:{port}"}),
+            ("GET", "/api/net/info", None, {"Sec-Fetch-Site": "cross-site"}),
+        ]
+        for method, path, body, headers in refused:
+            with self.subTest(path=path, headers=headers):
+                self.assertEqual(self.srv.call(method, path, body, headers)[0], 403)
+        self.assertEqual(self.srv.call("POST", "/api/settings", {"patch": {}}, {"Origin": f"http://127.0.0.1:{port}"})[0], 200)
+        self.assertFalse(self.srv.call("GET", "/api/settings")[1]["settings"].get("iperfPath"))
+
+    def test_ping_monitor_round_trip(self):
+        status, data = self.srv.call("POST", "/api/pings/add", {"host": "127.0.0.1", "kind": "tcp", "port": self.srv.port})
+        self.assertEqual(status, 200, data)
+        tid = data["target"]["id"]
+        self.assertTrue(any(t["id"] == tid for t in self.srv.call("GET", "/api/pings/targets")[1]["targets"]))
+        self.assertEqual(self.srv.call("POST", "/api/pings/remove", {"id": tid})[0], 200)
+
+    def test_page_and_assets(self):
+        for path in ("/", "/ui/app.js", "/ui/tools.js", "/ui/style.css"):
+            with urllib.request.urlopen(f"http://127.0.0.1:{self.srv.port}{path}", timeout=10) as r:
+                self.assertEqual(r.status, 200)
+                self.assertGreater(len(r.read()), 500)
+
+
+def dump(path: str) -> None:
+    srv = Server()
+    out = {}
+    try:
+        for p in GET_ROUTES:
+            st, data = srv.call("GET", p)
+            out["GET " + p] = [st, sorted(data) if isinstance(data, dict) else None]
+        for p, body, _want in POST_ROUTES:
+            st, data = srv.call("POST", p, body)
+            out["POST " + p] = [st, sorted(data) if isinstance(data, dict) else None]
+    finally:
+        srv.stop()
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(out, f, indent=1, sort_keys=True)
+    print("wrote", path, len(out), "routes")
+
+
+if __name__ == "__main__":
+    if len(sys.argv) == 3 and sys.argv[1] == "--dump":
+        dump(sys.argv[2])
+    else:
+        unittest.main()

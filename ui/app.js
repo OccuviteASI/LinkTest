@@ -183,6 +183,7 @@ async function updatePreview() {
 /* Status / setup                                                            */
 /* ------------------------------------------------------------------------ */
 async function refreshStatus() {
+  if (document.hidden) return;
   const st = await api('/api/status');
   if (st.error) return;
   S.status = st;
@@ -312,6 +313,7 @@ function showLive() { $('#livePanel').classList.remove('hidden'); }
 
 /* Event polling ------------------------------------------------------------*/
 async function pollEvents() {
+  if (document.hidden && !S.running) return;   // in the tray / minimized with no test running: nothing to draw
   const r = await api(`/api/events?since=${S.seq}`);
   if (r.error || !r.events) return;
   for (const e of r.events) { S.seq = e.seq; handleEvent(e); }

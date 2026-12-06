@@ -3,6 +3,28 @@
 All notable changes to LinkTest. The version number is defined once, in
 `linktest.py` (`VERSION`), and read by the UI and `build.py`.
 
+## 0.16.3 - 2026-12-06
+
+Housekeeping after a code review; nothing changes in how the tools work.
+
+- The server's two long request handlers became one small function per
+  route with a route table (`routes.py`), so new tools can add their own
+  routes. Checked by recording every route's answer before and after.
+- Automated checks: API tests (`tests/`), a lint pass and a syntax check now
+  run on GitHub before a release is built; a push that breaks LinkTest no
+  longer reaches anyone.
+- Packet capture keeps the newest 30 recordings; older ones are removed when
+  a new recording starts (files you opened from elsewhere are never
+  deleted). The captures folder could grow without limit before.
+- While LinkTest is minimized or in the tray the page stops polling for
+  things nobody is looking at (the ping monitor keeps checking every 5
+  seconds so its outage sound still works).
+- Removed unused code and the build machine's folder paths that were still
+  recorded inside the exe for the old updater. Stale notes in the docs fixed.
+- The release build can sign the exe when a code-signing certificate is
+  added to the repository's secrets (WINDOWS_CERT_PFX_B64 and
+  WINDOWS_CERT_PASSWORD); without one it is published unsigned as before.
+
 ## 0.16.2 - 2026-12-06
 
 - **Security fix.** While LinkTest was running, a web page open in any

@@ -16,8 +16,33 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Lint and API tests first: a push that breaks LinkTest must not become a release.
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Lint
+        run: |
+          python -m pip install pyflakes
+          # build.py imports packages only to check they are installed, which pyflakes calls unused
+          python -m pyflakes $(ls *.py tools/*.py tests/*.py | grep -v '^build.py$')
+          python -m py_compile build.py
+          node --check ui/app.js
+          node --check ui/tools.js
+      - name: API tests
+        run: python -m unittest discover -s tests -v
+
   windows:
+    needs: test
     runs-on: windows-latest
+    env:
+      # Optional code signing: add these two repository secrets (Settings > Secrets and variables >
+      # Actions) and every release is signed. Without them the build is published unsigned.
+      WINDOWS_CERT_PFX_B64: ${{ secrets.WINDOWS_CERT_PFX_B64 }}
+      WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
     steps:
       - uses: actions/checkout@v4
 
@@ -49,6 +74,19 @@ jobs:
           python -m pip install -r requirements.txt
           python fetch-helpers.py win64
           python build.py
+
+      - name: Sign the exe (only when a certificate is configured)
+        if: steps.ver.outputs.new == 'true' && env.WINDOWS_CERT_PFX_B64 != ''
+        shell: pwsh
+        run: |
+          $pfx = Join-Path $env:RUNNER_TEMP 'linktest-cert.pfx'
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_CERT_PFX_B64))
+          $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName | Select-Object -Last 1
+          & $signtool.FullName sign /f $pfx /p $env:WINDOWS_CERT_PASSWORD /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 /d "LinkTest" dist\win64\LinkTest.exe
+          $code = $LASTEXITCODE
+          Remove-Item $pfx
+          if ($code -ne 0) { exit $code }
+          & $signtool.FullName verify /pa dist\win64\LinkTest.exe
 
       - name: Check that it starts
         if: steps.ver.outputs.new == 'true'

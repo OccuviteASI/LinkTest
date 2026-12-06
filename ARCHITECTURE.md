@@ -31,7 +31,7 @@ requirements ledger is `REQUIREMENTS.md`, releases are in `CHANGELOG.md`.
 Browser fallback (`--browser`, dev only): the server runs on the main thread,
 the UI opens in a browser tab and a heartbeat watchdog closes the app when the
 tab is gone (never while a test/listener is running). `--no-open` just serves
-(used by the browser-pane dev server in `.claude/launch.json`).
+(development and the API tests).
 
 A second launch finds the running instance via `<state>/instance.json`, asks
 it to open another window (`POST /api/window`; it shows the windows hidden in
@@ -80,7 +80,8 @@ POST would otherwise need no preflight. `build.py` bundles
 
 | File | Role |
 |---|---|
-| `linktest.py` | Entry point. `App` (settings, history, tool objects), `Handler` (routes), `QuietServer`, native window helpers, `main()`. **Single source of `VERSION`.** |
+| `linktest.py` | Entry point. `App` (settings, history, tool objects), `Handler` (static files, API guard, dispatch), the core API routes (one function each), `QuietServer`, native window helpers, `main()`. **Single source of `VERSION`.** |
+| `routes.py` | The route table: `@routes.get(path)` / `@routes.post(path)` register `fn(h, app, q_or_body)`; feature modules register their own routes when imported. |
 | `iperf_runner.py` | Everything iperf3: locating the bundled binary, option dict → argv (`build_args`), running it (`Runner`), parsing `--json-stream` and classic text, friendly error mapping, local addresses, firewall helpers (Windows netsh, Linux ufw/firewalld). |
 | `pcaptool.py` | Packet capture: pcapng writer, incremental pcap/pcapng reader, plain-language `Dissector`, `SimpleFilter`, engines (Npcap ctypes / raw socket / AF_PACKET), `capture_helper_main` (the `--capture-helper` process), `CaptureSession` (helper lifecycle, file tailing, stats, saved index, viewer queries, Zeek-style analysis jobs). `link_decap` strips Ethernet/VLAN/PPPoE/MPLS/SLL/SLL2/raw headers for both the viewer and the analyzer; `PcapReader.iter_packets` streams big files.
 | `pcaplogs.py` | Zeek-style analyzer. `Analyzer.run(path)` → `Result`: connection table (5-tuple, Zeek TCP endpoint state machine ported from `TCPSessionAdapter.cc`, conn_state/history rules from `base/protocols/conn`, flip heuristics, 5 s attempt / 5 min TCP / 60 s UDP-ICMP timeouts), per-endpoint reassembly with gap detection (missed_bytes), content-based protocol detection, application analyzers (HTTP, TLS, SSH, FTP + ftp-data, SMTP/POP3/IMAP credentials, DNS over UDP/TCP, DHCP aggregation by xid, NTP, QUIC), files with hashes, post-processing (known_*, notices). `Result.tsv/json_lines/write_zip/rows`; `build_summary` feeds the UI; `cli_main` is `--zeek-logs`. |
@@ -234,8 +235,13 @@ of the result = the build host's (2.38 needed by the Python runtime).
 
 - Zeek-style analyzer: sparse-clone Zeek (`testing/btest/Traces`, `testing/btest/Baseline/scripts.base.protocols.*`) and compare each log with ours ignoring `ts`/`uid`; `python linktest.py --zeek-logs file.pcap --out dir` for a quick look. Differences that remain on purpose: packets with bad checksums are analysed (Zeek drops them unless `-C`; local captures always have offloaded checksums), the SSH host-key fingerprint is the full `ssh-keygen -l` value (Zeek truncates it to 32 characters), software/known_* cover all hosts' software rather than only local ones, and Zeek's weird bookkeeping for malformed traffic is partial.
 
-- Browser-pane dev server: `.claude/launch.json` entry `linktest`
-  (`python linktest.py --no-open --port 8765`); same HTML/JS as the window.
+- Development server: `python linktest.py --no-open --port 8765`, then open
+  the printed address in a browser; same HTML/JS as the window.
+- API tests: `python -m unittest discover -s tests` starts the server with a
+  throw-away state folder and calls its routes (status, security guard, ping
+  monitor round trip). The release workflow runs them, with pyflakes and
+  `node --check`, before it builds; `python tests/test_api.py --dump f.json`
+  snapshots every route to diff across a refactor.
   Stop it before testing the exe (the exe would attach to it via
   `instance.json`).
 - Fake iperf3: `python tools/make_fake.py` → `tools/fake/iperf3.exe`

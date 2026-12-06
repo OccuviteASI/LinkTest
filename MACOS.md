@@ -106,7 +106,7 @@ This port was written and unit-checked on Windows against sample macOS
 command output, but has not yet been run on a Mac. Run through this list
 and note anything that misbehaves:
 
-1. App opens in its own window; About → version shows 0.8.0.
+1. App opens in its own window; the version in the header matches the build.
 2. Speed test: **Be the test target** → firewall prompt → allow. From another
    computer, test against the Mac. Then the reverse: pick a public server.
 3. Scan network: the network list shows `Wi‑Fi (en0) – 192.168.x.0/24`;

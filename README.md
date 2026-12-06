@@ -256,6 +256,21 @@ exe is still in use.
 Other flags: `--console` keeps a console window on Windows for debugging,
 `--onedir` produces a folder build that starts instantly.
 
+## Tests
+
+`python -m unittest discover -s tests` starts LinkTest's server with a
+throw-away settings folder and exercises its API (no network, iperf3 or admin
+rights needed). GitHub runs these, a lint pass and a JavaScript syntax check
+before every release build.
+
+## Code signing (optional)
+
+To stop browser and SmartScreen warnings, buy a Windows code-signing
+certificate, export it as a .pfx, and add two repository secrets on GitHub
+(Settings → Secrets and variables → Actions): `WINDOWS_CERT_PFX_B64` (the
+.pfx file base64-encoded) and `WINDOWS_CERT_PASSWORD`. The release build then
+signs LinkTest.exe automatically; without them it is published unsigned.
+
 ## Layout
 
 | File | Purpose |

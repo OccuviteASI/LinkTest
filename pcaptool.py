@@ -608,7 +608,6 @@ class Dissector:
     def _dhcp(self, p: bytes) -> dict | None:
         if len(p) < 240 or p[236:240] != b"\x63\x82\x53\x63":
             return {"name": "DHCP", "info": "Address assignment (DHCP)"}
-        op = p[0]
         yiaddr = _ip4(p[16:20])
         chaddr = _mac(p[28:34])
         off = 240
@@ -1453,7 +1452,6 @@ class LoadedCapture:
     def ingest(self) -> list[dict]:
         new = []
         for ts, off, caplen, olen, lt in self.reader.read_new():
-            n = self.reader.packets  # 1-based running count at read time; recompute below
             data = self.reader.read_packet(off, caplen) if caplen else b""
             idx = len(self.offsets) + 1
             s = self.dis.summary(idx, ts, data, lt)
@@ -1523,6 +1521,8 @@ class LoadedCapture:
 # Capture session (used by the app)
 # ----------------------------------------------------------------------------
 class CaptureSession:
+    KEEP = 30   # recordings kept; older ones are removed when a new recording starts
+
     def __init__(self, state_dir: str, version: str, settings: dict, save_settings, netinfo, main_script: str | None):
         from nettools import EventLog
         self.dir = os.path.join(state_dir, "captures")
@@ -1676,6 +1676,20 @@ class CaptureSession:
                 except OSError:
                     pass
 
+    def prune(self, keep: int = 30) -> int:
+        """Delete the oldest recordings beyond the newest `keep` (files opened from elsewhere are
+        only forgotten, never deleted). Called when a new recording starts, so the captures
+        folder cannot grow without bound. Returns how many were removed."""
+        own = sorted((e for e in self.index if not e.get("external")), key=lambda e: e.get("started") or 0, reverse=True)
+        removed = 0
+        for e in own[keep:]:
+            try:
+                self.delete(e["id"])
+                removed += 1
+            except (RuntimeError, ValueError):
+                pass
+        return removed
+
     def open_external(self, path: str) -> dict:
         path = os.path.abspath(path)
         if not os.path.isfile(path):
@@ -1715,6 +1729,7 @@ class CaptureSession:
         max_mb = float(opts.get("maxMB") or 100)
         max_mb = max(1.0, min(max_mb, 10000))
         name = str(opts.get("name") or "").strip()[:80] or time.strftime("Capture %Y-%m-%d %H-%M")
+        self.prune(self.KEEP - 1)   # room for this one
         cid = uuid.uuid4().hex[:10]
         out = os.path.join(self.dir, cid + ".pcapng")
         meta = os.path.join(self.dir, cid + ".meta.json")
