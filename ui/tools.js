@@ -1547,6 +1547,75 @@ function updRender() {
     : 'No system tray was found on this desktop, so minimizing and closing work as usual.';
 }
 
+// "This PC": keep one LinkTest in a fixed place, hand over from extra copies (selfinstall.py).
+const INST = { asked: false };
+function instRender(st) {
+  const i = st.install || {};
+  $('#instBox').classList.toggle('hidden', !i.supported);
+  if (!i.supported) return;
+  $('#instState').textContent = i.home ? `LinkTest is kept on this PC (${i.folder}). Open it from the Start menu.`
+    : i.installed ? `This is a separate copy; another LinkTest is kept on this PC (${i.folder}).`
+    : 'This copy runs from wherever its file is. Keeping it on this PC gives it one fixed place and a Start menu shortcut, so it cannot get lost and extra copies hand over to it.';
+  $('#instGo').classList.toggle('hidden', !!i.installed);
+  $('#instRemove').classList.toggle('hidden', !i.home);
+  const busy = d => $(d).open;
+  if (['#instDialog', '#strayDialog', '#uninstDialog', '#updDialog', '#settingsDialog'].some(busy)) return;
+  if (i.stray) instStray(i.stray);
+  else if (i.offer && !INST.asked) instAsk(true);
+}
+
+function instAsk(auto) {
+  INST.asked = true;
+  const i = (UPD.st.install || {});
+  $('#instFolder').textContent = i.folder ? 'It goes in ' + i.folder : '';
+  $('#instNever').classList.toggle('hidden', !auto);
+  $('#instLater').textContent = auto ? 'Not now' : 'Cancel';
+  $('#instDialog').showModal();
+}
+
+function instStray(s) {
+  $('#strayTitle').textContent = s.new ? 'LinkTest is now kept on this PC' : 'LinkTest is already kept on this PC';
+  $('#strayText').textContent = s.new ? 'From now on, open it from the Start menu. The file you started it from is no longer needed:'
+    : 'You opened a separate copy of LinkTest, so the one kept on this PC was opened instead'
+      + (s.updated ? ` and updated to version ${UPD.st.version}, because that copy was newer` : '') + '. The extra copy is not needed:';
+  $('#strayPath').textContent = s.path;
+  $('#strayNote').textContent = s.note || '';
+  $('#strayAsk').textContent = s.deletable ? 'Delete that file?' : '';
+  $('#strayDelete').classList.toggle('hidden', !s.deletable);
+  $('#strayKeep').textContent = s.deletable ? 'Keep the file' : 'OK';
+  $('#strayDialog').showModal();
+}
+
+function wireInstall() {
+  $('#instGo').onclick = () => { $('#settingsDialog').close(); instAsk(false); };
+  $('#instLater').onclick = () => $('#instDialog').close();
+  $('#instNever').onclick = async () => { $('#instDialog').close(); await api('/api/settings', { patch: { installAsk: false } }); };
+  $('#instYes').onclick = async () => {
+    $('#instYes').disabled = true;
+    const r = await api('/api/install', { desktop: $('#instDesktop').checked });
+    $('#instYes').disabled = false;
+    if (r.error) { toast(r.error); return; }
+    $('#instDialog').close();
+    toast('LinkTest is restarting from its new place…');
+  };
+  const answer = async del => {
+    $('#strayDialog').close();
+    const r = await api('/api/install/stray', { delete: del });
+    if (r.error) toast(r.error); else if (del) toast('The extra copy was deleted.');
+  };
+  $('#strayKeep').onclick = () => answer(false);
+  $('#strayDelete').onclick = () => answer(true);
+  $('#instRemove').onclick = () => { $('#settingsDialog').close(); $('#uninstSettings').checked = false; $('#uninstDialog').showModal(); };
+  $('#uninstCancel').onclick = () => $('#uninstDialog').close();
+  $('#uninstGo').onclick = async () => {
+    const r = await api('/api/uninstall', { settings: $('#uninstSettings').checked });
+    if (r.error) { toast(r.error); return; }
+    $('#uninstDialog').close();
+    toast('LinkTest was removed and is closing.');
+  };
+  window.addEventListener('focus', () => { updLoad(); });   // an extra copy may just have handed over
+}
+
 // The pulsing "Update now" next to the version, whenever an update is waiting.
 function updRenderTop() {
   const st = UPD.st, info = st.info || {}, btn = $('#updNowBtn');
@@ -1611,7 +1680,7 @@ async function updStartNow() {
 
 async function updLoad() {
   const st = await api('/api/update/status');
-  if (!st.error) { UPD.st = st; updRender(); if (st.prompt) updPrompt(); }
+  if (!st.error) { UPD.st = st; updRender(); if (st.prompt) updPrompt(); instRender(st); }
   return st;
 }
 
@@ -1653,6 +1722,7 @@ function wireUpdates() {
   $('#updNow').onclick = () => { $('#updDialog').close(); updStartNow(); };
   $('#btnSettings').onclick = () => { updLoad(); $('#settingsDialog').showModal(); };
   $('#settingsClose').onclick = () => $('#settingsDialog').close();
+  wireInstall();
   updWaitLaunchCheck();
   setInterval(updLoad, 60 * 1000);   // cheap: reads the result of the app's own background check
 }

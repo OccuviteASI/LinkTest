@@ -3,6 +3,29 @@
 All notable changes to LinkTest. The version number is defined once, in
 `linktest.py` (`VERSION`), and read by the UI and `build.py`.
 
+## 0.21.0 - 2026-12-08
+
+- **Keep LinkTest on this PC** (Settings, under "This PC"; Windows): copies
+  the program to one fixed place for your Windows account
+  (`%LOCALAPPDATA%\Programs\LinkTest`), adds it to the Start menu (a Desktop
+  shortcut is optional) and to Windows' Installed apps list, then restarts
+  from there. No administrator rights. It is for people who lose the
+  downloaded file or end up with several copies; the single exe still works
+  exactly as before for anyone who does not use it.
+- Once LinkTest is kept on a PC, opening any other copy of it opens the
+  kept one instead. If the other copy is newer, the kept one is updated
+  from it first. Either way LinkTest shows where the extra file is and
+  asks whether to delete it (it never deletes without asking). Starting a
+  copy with `--portable` runs that copy regardless.
+- Removing it: **Remove LinkTest from this PC** in Settings, or Windows'
+  Installed apps list. Settings and saved results are kept unless you tick
+  the box to delete them too.
+- LinkTest does not yet offer this by itself the first time it is opened;
+  that stays off until the Windows parts (shortcuts, Installed apps entry,
+  removal) have been confirmed on real PCs. Those parts are untested on
+  Windows in this release; the hand-over between copies was exercised on
+  Linux.
+
 ## 0.20.2 - 2026-12-08
 
 - Removed the SNMP device viewer ("Look inside a switch or router") from

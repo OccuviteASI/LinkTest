@@ -103,6 +103,7 @@ POST would otherwise need no preflight. `build.py` bundles
 | `autostart.py` | Start at sign-in: HKCU Run value `LinkTest` = `"<exe>" --tray` (Linux: ~/.config/autostart/linktest.desktop); `refresh()` at each start follows a moved exe. Tray menu + Settings → Window; `/api/autostart`. |
 | `tray.py` | System-tray icon (pystray): Open / Update / Quit menu, `ok` only when really docked; X11 click fix. |
 | `selfupdate.py` | Release-mode update (copies without a source folder): read `release.json` from the latest GitHub release, download + SHA-256 check, rename the running exe aside, put the new one in place. |
+| `selfinstall.py` | Keep LinkTest on this PC (Windows; `LINKTEST_HOME_DIR` makes a built Linux copy act the same for trials). Home = `%LOCALAPPDATA%\\Programs\\LinkTest\\LinkTest.exe` + `version.txt` (rewritten by the home copy at each start). `decide()` → run / home / redirect / upgrade; `install()` copies the exe, makes shortcuts through PowerShell (paths passed as environment variables), writes HKCU `…\\Uninstall\\LinkTest` (`UninstallString` = `"<exe>" --uninstall`); `uninstall()` removes those and deletes the folder from a detached PowerShell after exit; `stray_deletable()` limits deletion to an existing, non-home file named *linktest*(.exe) over 1 MB. `linktest.main()` calls `_hand_over()` before the single-instance check: a loose copy starts the home exe with `--from-stray <path>` (after `/api/quit` + replace when it is newer) and exits; the home copy keeps that path in `App.stray` (sent on via `/api/window` when it is already running) and the page asks Delete / Keep. `OFFER_BY_DEFAULT = False`: no automatic first-run offer yet. |
 | `tools/release_info.py` | For the release workflow: VERSION, `release.json` (changes per version from CHANGELOG, asset SHA-256), notes, SHA256SUMS. |
 | `build.py` | PyInstaller one-file build for the current platform; `--wsl` runs the Linux build inside WSL; on macOS emits `LinkTest.app` + zip (`finish_mac_bundle` patches Info.plist and ad-hoc signs). `build-mac.sh` wraps venv + fetch + build; `MACOS.md` documents it. |
 | `tools/` | Dev aids: `fake_iperf3.py` (+ `make_fake.py`), `make_icon.py`. |
@@ -141,6 +142,9 @@ The UI never touches the OS; it calls the local JSON API. Two patterns:
 | `/api/update/prompted` | POST | The launch prompt was answered; status stops returning `prompt: true` until the next launch |
 | `/api/update/start` | POST | Start the update (progress window; the app is closed and restarted by it). Same-origin only |
 | `/api/quit` | POST | Quit LinkTest (all windows; used by Settings and the updater). Same-origin only |
+| `/api/install` | POST | `{desktop}`: keep LinkTest on this PC, then restart from the home folder. 400 unless a built Windows copy |
+| `/api/install/stray` | POST | `{delete}`: answer the extra-copy notice; deletes only the file that handed over, and only if it passes `stray_deletable()` |
+| `/api/uninstall` | POST | `{settings}`: remove LinkTest from this PC (home copy only) and quit |
 | `/api/pings/targets` | GET | Targets with stats, recent samples and per-hop recent samples (load/reload only) |
 | `/api/pings/samples?since` | GET | Events (`sample`, `hops`, `route`, `outage`, `recovery`, `removed`) + a stats snapshot per target (route rows without samples) |
 | `/api/pings/history?id&hours`, `/api/pings/csv?id&days` | GET | Backfill / export from day files |

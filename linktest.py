@@ -32,6 +32,7 @@ import inettools
 import neighbors
 import procnet
 import scanlog
+import selfinstall
 import toolbox
 import nettools as nt
 import pcaptool as pc
@@ -39,7 +40,7 @@ import wifiscan as ws
 
 FEATURE_MODULES = (inettools, neighbors, procnet, scanlog, toolbox)   # imported for the API routes they register
 APP_NAME = "LinkTest"
-VERSION = "0.20.2"
+VERSION = "0.21.0"
 IS_WIN = os.name == "nt"
 IS_LINUX = sys.platform.startswith("linux")
 IS_MAC = sys.platform == "darwin"
@@ -136,6 +137,15 @@ def read_clipboard() -> str:
     return ""
 
 
+def start_linktest(exe: str, args: list) -> None:
+    """Start another LinkTest exe (after an update, or the copy kept on this PC), detached."""
+    env = clean_env()
+    env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+    kw = {"creationflags": 0x00000008 | 0x00000200} if IS_WIN else {"start_new_session": True}
+    subprocess.Popen([exe, *args], env=env, cwd=os.path.dirname(exe), stdin=subprocess.DEVNULL,
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **kw)
+
+
 def clean_env() -> dict:
     """os.environ without what the PyInstaller bootloader added, for programs we start.
 
@@ -195,6 +205,7 @@ class App:
         self.update_info: dict | None = None
         self.update_progress: dict | None = None   # in-app (release) update: phase, done, total, error
         self.update_prompted = False     # the launch prompt was answered (once per launch, all windows)
+        self.stray: dict | None = None   # an extra copy that handed over to this one: {"path", "updated"}
         self._update_lock = threading.Lock()
         self.url = ""
         self.last_heartbeat = None
@@ -408,6 +419,41 @@ class App:
         else:
             self.shutdown()
 
+    # -- kept on this PC (selfinstall.py) ----------------------------------------
+    def install_state(self) -> dict:
+        si = selfinstall
+        ok = si.supported()
+        home = ok and si.is_home()
+        there = ok and si.installed()
+        stray = None
+        if self.stray:
+            stray = dict(self.stray, deletable=si.stray_deletable(self.stray["path"]))
+        return {"supported": ok, "home": home, "installed": there, "folder": si.home_dir() if ok else "",
+                "offer": bool(ok and not there and si.OFFER_BY_DEFAULT and self.settings.get("installAsk", True)),
+                "stray": stray}
+
+    def set_stray(self, path: str, updated: bool = False, new: bool = False, note: str = "") -> None:
+        """`new`: LinkTest was just put on this PC from that file (rather than it being an extra
+        copy); `note`: anything that went wrong while doing so (a shortcut that could not be made)."""
+        if path and selfinstall.supported() and selfinstall.is_home() and not selfinstall.is_home(path):
+            self.stray = {"path": os.path.abspath(path), "updated": bool(updated), "new": bool(new),
+                          "note": str(note)[:500]}
+
+    def install_here(self, desktop: bool) -> dict:
+        """Copy this exe to its home folder, add shortcuts, and restart from there."""
+        res = selfinstall.install(VERSION, desktop=desktop)
+        start_linktest(res["exe"], ["--after-update", str(os.getpid()), "--from-stray", os.path.abspath(sys.executable),
+                                    "--stray-new", "--stray-note", " ".join(res["warnings"])])
+        threading.Timer(1.5, self.quit).start()
+        return {"ok": True, "warnings": res["warnings"]}
+
+    def uninstall_here(self, settings_too: bool) -> dict:
+        if not (selfinstall.supported() and selfinstall.is_home()):
+            raise RuntimeError("Open the LinkTest that is kept on this PC (Start menu) to remove it.")
+        selfinstall.uninstall(self.state_dir if settings_too else None)
+        threading.Timer(1.0, self.quit).start()
+        return {"ok": True}
+
     # -- updates -----------------------------------------------------------------
     def update_mode(self) -> tuple[str | None, str]:
         """("release", "") for every built copy: updates are the ready-made GitHub releases,
@@ -469,15 +515,7 @@ class App:
             self.update_progress = {"phase": "install", "version": info.get("latestVersion")}
             selfupdate.install(exe, new)
             self.update_progress = {"phase": "restart", "version": info.get("latestVersion")}
-            env = clean_env()
-            env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
-            cmd = [exe, "--after-update", str(os.getpid())]
-            if IS_WIN:
-                subprocess.Popen(cmd, env=env, cwd=os.path.dirname(exe), creationflags=0x00000008 | 0x00000200,
-                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            else:
-                subprocess.Popen(cmd, env=env, cwd=os.path.dirname(exe), start_new_session=True,
-                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            start_linktest(exe, ["--after-update", str(os.getpid())])
             time.sleep(1.5)   # the page shows "Restarting…" before this window goes
             self.quit()
         except Exception as e:
@@ -668,7 +706,7 @@ class Handler(BaseHTTPRequestHandler):
                 "progress": app.update_progress,
                 "tray": app.tray_ok(), "trayMenu": bool(app.tray and app.tray.has_menu), "windowed": app.windowed,
                 "trayMinimize": app.settings.get("trayMinimize", True), "trayClose": bool(app.settings.get("trayClose")),
-                "autostart": _autostart_state(), "isWindows": IS_WIN,
+                "autostart": _autostart_state(), "isWindows": IS_WIN, "install": app.install_state(),
                 "updateCheck": app.settings.get("updateCheck", True),
                 # Ask once per launch, in one window, when the launch check found an update
                 "prompt": bool(py and not app.update_prompted and app.settings.get("updateCheck", True)
@@ -1050,7 +1088,28 @@ def _post_firewall(h, app, body):
 
 @routes.post("/api/window")
 def _post_window(h, app, body):
+    if body.get("stray"):   # an extra copy of LinkTest was opened and handed over to this one
+        app.set_stray(str(body["stray"]), bool(body.get("updated")))
     return h._json({"ok": app.request_new_window()})
+
+
+@routes.post("/api/install")
+def _post_install(h, app, body):
+    return h._json(app.install_here(bool(body.get("desktop"))))
+
+
+@routes.post("/api/install/stray")
+def _post_install_stray(h, app, body):
+    """Answer the "extra copy" notice: delete that file (only the one that handed over) or keep it."""
+    stray, app.stray = app.stray, None
+    if stray and body.get("delete"):
+        selfinstall.delete_stray(stray["path"])
+    return h._json({"ok": True})
+
+
+@routes.post("/api/uninstall")
+def _post_uninstall(h, app, body):
+    return h._json(app.uninstall_here(bool(body.get("settings"))))
 
 
 @routes.post("/api/update/check")
@@ -1521,15 +1580,88 @@ def _cleanup_after_update() -> None:
         time.sleep(2)
 
 
-def request_window(port: int) -> bool:
-    """Ask an already-running LinkTest to open another window."""
+def request_window(port: int, stray: str = "", updated: bool = False) -> bool:
+    """Ask an already-running LinkTest to open another window (and tell it which extra copy
+    handed over to it, if one did)."""
     try:
-        req = urllib.request.Request(f"http://127.0.0.1:{port}/api/window", data=b"{}",
+        body = json.dumps({"stray": stray, "updated": updated} if stray else {}).encode()
+        req = urllib.request.Request(f"http://127.0.0.1:{port}/api/window", data=body,
                                      headers={"Content-Type": "application/json"}, method="POST")
         with urllib.request.urlopen(req, timeout=3) as r:
             return bool(json.loads(r.read().decode()).get("ok"))
     except Exception:
         return False
+
+
+def _quit_running(sd: str, wait: float = 20.0) -> None:
+    """Ask a running LinkTest to quit and wait until it has."""
+    port = existing_instance(sd)
+    if not port:
+        return
+    try:
+        req = urllib.request.Request(f"http://127.0.0.1:{port}/api/quit", data=b"{}",
+                                     headers={"Content-Type": "application/json"}, method="POST")
+        urllib.request.urlopen(req, timeout=3).read()
+    except Exception:
+        pass
+    end = time.time() + wait
+    while time.time() < end and existing_instance(sd):
+        time.sleep(0.5)
+
+
+def _hand_over(ns) -> bool:
+    """A loose copy was opened while LinkTest is kept on this PC: open the installed one instead
+    (first replacing it with this copy when this one is newer). True = done, this copy exits.
+    Anything going wrong means False: this copy then simply runs as before."""
+    si = selfinstall
+    try:
+        what = si.decide(usable=si.supported(), at_home=si.is_home(), home_exists=si.installed(),
+                         mine=VERSION, theirs=si.installed_version(), portable=ns.portable)
+        if what in ("home", "run"):
+            return False
+        updated = False
+        if what == "upgrade":
+            try:
+                _quit_running(state_dir())
+                si.copy_to_home(sys.executable, VERSION, tries=20)
+                updated = True
+            except Exception:
+                pass   # still locked or not writable: open the installed one as it is
+        args = ["--from-stray", os.path.abspath(sys.executable)] + (["--stray-updated"] if updated else [])
+        if ns.tray:
+            args.append("--tray")
+        start_linktest(si.home_exe(), args)
+        return True
+    except Exception:
+        return False
+
+
+def _message_box(text: str) -> None:
+    if IS_WIN:
+        try:
+            import ctypes
+            ctypes.windll.user32.MessageBoxW(None, text, APP_NAME, 0x40)
+            return
+        except Exception:
+            pass
+    print(text)
+
+
+def _uninstall_main() -> int:
+    """`LinkTest.exe --uninstall`: what Windows' Installed apps list runs (it asks first)."""
+    si = selfinstall
+    if not (si.supported() and si.is_home()):
+        _message_box("This copy of LinkTest is not the one kept on this PC, so there is nothing to remove.")
+        return 1
+    sd = state_dir()
+    _quit_running(sd)
+    try:
+        si.uninstall(None)
+    except Exception as e:
+        _message_box(f"LinkTest could not be removed: {e}")
+        return 1
+    _message_box("LinkTest was removed from this PC.\n\nYour settings and saved results were kept in:\n" + sd)
+    return 0
 
 
 def existing_instance(sd: str) -> int | None:
@@ -1563,7 +1695,18 @@ def main(argv=None) -> int:
     ap.add_argument("--verbose", action="store_true", help="log HTTP requests / enable devtools")
     ap.add_argument("--after-update", type=int, default=0, help=argparse.SUPPRESS)
     ap.add_argument("--tray", action="store_true", help="start in the system tray without a window (start with Windows)")
+    ap.add_argument("--portable", action="store_true",
+                    help="run this copy even when another LinkTest is kept on this PC")
+    ap.add_argument("--from-stray", default="", help=argparse.SUPPRESS)
+    ap.add_argument("--stray-updated", action="store_true", help=argparse.SUPPRESS)
+    ap.add_argument("--stray-new", action="store_true", help=argparse.SUPPRESS)
+    ap.add_argument("--stray-note", default="", help=argparse.SUPPRESS)
+    ap.add_argument("--uninstall", action="store_true", help=argparse.SUPPRESS)
     ns = ap.parse_args(argv)
+    if ns.uninstall:
+        return _uninstall_main()
+    if not (ns.no_open or ns.browser or ns.after_update or ns.port) and _hand_over(ns):
+        return 0
     if ns.after_update:
         # Started by an in-app update: let the old LinkTest finish closing before the
         # single-instance check, or this one would just ask the old one for a window and exit.
@@ -1575,6 +1718,8 @@ def main(argv=None) -> int:
         threading.Thread(target=_cleanup_after_update, daemon=True).start()
         import autostart
         threading.Thread(target=autostart.refresh, daemon=True).start()   # follow the exe if it moved
+        if selfinstall.supported() and selfinstall.is_home():   # kept on this PC: record which version this is
+            threading.Thread(target=selfinstall.write_version, args=(VERSION,), daemon=True).start()
         if ns.after_update and IS_WIN:
             threading.Thread(target=_refresh_shell_icon, args=(sys.executable,), daemon=True).start()
 
@@ -1584,12 +1729,14 @@ def main(argv=None) -> int:
         if port:
             # Already running: show another window on the same instance.
             url = f"http://127.0.0.1:{port}/"
-            if ns.browser or not request_window(port):
+            if ns.browser or not request_window(port, ns.from_stray, ns.stray_updated):
                 webbrowser.open(url)
             return 0
 
     windowed = not (ns.browser or ns.no_open)
     app = App(windowed=windowed)
+    if ns.from_stray:
+        app.set_stray(ns.from_stray, ns.stray_updated, ns.stray_new, ns.stray_note)
     Handler.app = app
     server = QuietServer(("127.0.0.1", ns.port), Handler)
     server.verbose = ns.verbose

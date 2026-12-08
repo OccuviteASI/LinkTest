@@ -34,6 +34,7 @@ POST_ROUTES = [
     ("/api/heartbeat", {}, 200), ("/api/stop", {}, 200), ("/api/preview", {"opts": {"host": "192.0.2.1"}}, 200),
     ("/api/settings", {"patch": {"lastTab": "dns"}}, 200), ("/api/history/clear", {}, 200),
     ("/api/history/delete", {"id": "nope"}, 200), ("/api/update/prompted", {}, 200),
+    ("/api/install", {}, 400), ("/api/install/stray", {"delete": True}, 200), ("/api/uninstall", {}, 400),
     ("/api/scan/stop", {}, 200), ("/api/pings/collapse", {"collapsed": False}, 200),
     ("/api/pings/reorder", {"ids": []}, 200), ("/api/wifi/stop", {}, 200), ("/api/pcap/stop", {}, 200),
     ("/api/arp/lookup", {"q": "127.0.0.1"}, 200), ("/api/export", {"name": "../x", "text": "a"}, 400),
@@ -236,6 +237,84 @@ def dump(path: str) -> None:
     with open(path, "w", encoding="utf-8") as f:
         json.dump(out, f, indent=1, sort_keys=True)
     print("wrote", path, len(out), "routes")
+
+
+
+class SelfInstallTest(unittest.TestCase):
+    """Keeping LinkTest on this PC (selfinstall.py): the decisions and the file handling. The
+    Windows-only parts (shortcuts, Installed apps entry) are not covered here."""
+
+    def setUp(self):
+        sys.path.insert(0, ROOT)
+        import selfinstall
+        self.si = selfinstall
+        self.tmp = tempfile.TemporaryDirectory()
+        self.old = os.environ.get("LINKTEST_HOME_DIR")
+        os.environ["LINKTEST_HOME_DIR"] = os.path.join(self.tmp.name, "home")
+
+    def tearDown(self):
+        if self.old is None:
+            os.environ.pop("LINKTEST_HOME_DIR", None)
+        else:
+            os.environ["LINKTEST_HOME_DIR"] = self.old
+        self.tmp.cleanup()
+
+    def test_decide(self):
+        d = self.si.decide
+        base = dict(usable=True, at_home=False, home_exists=True, mine="0.21.0", theirs="0.21.0")
+        self.assertEqual(d(**base), "redirect")
+        self.assertEqual(d(**dict(base, theirs="0.22.0")), "redirect")
+        self.assertEqual(d(**dict(base, theirs="0.20.9")), "upgrade")
+        self.assertEqual(d(**dict(base, mine="0.21.10", theirs="0.21.9")), "upgrade")   # numbers, not text
+        self.assertEqual(d(**dict(base, theirs="")), "upgrade")                         # unknown counts as old
+        self.assertEqual(d(**dict(base, home_exists=False)), "run")
+        self.assertEqual(d(**dict(base, at_home=True)), "home")
+        self.assertEqual(d(**dict(base, portable=True)), "run")
+        self.assertEqual(d(**dict(base, usable=False)), "run")
+
+    def _exe(self, name, fill=b"x"):
+        path = os.path.join(self.tmp.name, name)
+        with open(path, "wb") as f:
+            f.write(fill * 1_100_000)
+        return path
+
+    def test_copy_and_version(self):
+        si = self.si
+        self.assertFalse(si.installed())
+        self.assertEqual(si.installed_version(), "")
+        src = self._exe("LinkTest-win64.exe", b"a")
+        si.copy_to_home(src, "0.21.0")
+        self.assertTrue(si.installed())
+        self.assertEqual(si.installed_version(), "0.21.0")
+        self.assertTrue(si.is_home(si.home_exe()))
+        self.assertFalse(si.is_home(src))
+        newer = self._exe("LinkTest (1).exe", b"b")
+        si.copy_to_home(newer, "0.22.0")
+        self.assertEqual(si.installed_version(), "0.22.0")
+        with open(si.home_exe(), "rb") as f:
+            self.assertEqual(f.read(1), b"b")
+        self.assertEqual(sorted(os.listdir(si.home_dir())), sorted([os.path.basename(si.home_exe()), "version.txt"]))
+
+    def test_only_spare_copies_are_deleted(self):
+        si = self.si
+        stray = self._exe("LinkTest-win64 (2).exe")
+        si.copy_to_home(stray, "0.21.0")
+        other = self._exe("report.exe")
+        small = os.path.join(self.tmp.name, "linktest-notes.exe")
+        open(small, "w").close()
+        for path in (other, small, si.home_exe(), os.path.join(self.tmp.name, "missing-linktest.exe"), ""):
+            self.assertFalse(si.stray_deletable(path), path)
+            with self.assertRaises(si.InstallError):
+                si.delete_stray(path)
+        self.assertTrue(os.path.exists(other) and os.path.exists(si.home_exe()))
+        self.assertTrue(si.stray_deletable(stray))
+        si.delete_stray(stray)
+        self.assertFalse(os.path.exists(stray))
+
+    def test_not_offered_from_source(self):
+        self.assertFalse(self.si.supported())
+        with self.assertRaises(self.si.InstallError):
+            self.si.install("0.21.0")
 
 
 if __name__ == "__main__":

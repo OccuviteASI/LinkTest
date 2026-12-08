@@ -209,6 +209,18 @@ Program Files). Copies older than 0.14.0 cannot do this: give them
 Running from source (`python linktest.py`) does not update itself; use
 `git pull`.
 
+## Keeping LinkTest on a PC (Windows)
+
+LinkTest is one file and runs from anywhere. If that file keeps getting lost, or a PC collects
+several copies, open **Settings** (the cog) and choose **Keep LinkTest on this PC**. It copies
+itself to `%LOCALAPPDATA%\Programs\LinkTest`, adds a Start menu shortcut (Desktop optional) and
+restarts from there. No administrator rights; updates work as before.
+
+After that, opening any other copy opens the kept one (updating it first if the other copy is
+newer) and LinkTest asks whether to delete the extra file. `LinkTest.exe --portable` runs a copy
+on its own anyway. To undo it, use **Remove LinkTest from this PC** in Settings or Windows'
+Installed apps list.
+
 ## Running in the system tray
 
 Minimizing the window hides it to the system tray (the icon next to the

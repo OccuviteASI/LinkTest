@@ -925,6 +925,37 @@
     <p class="hint" id="trayNote"></p>
     <button id="btnQuit" class="btn small">Quit LinkTest</button>
   </div>
+  <div id="instBox" class="hidden">
+    <h3>This PC</h3>
+    <p class="hint" id="instState"></p>
+    <div class="row wrap upd-btns"><button id="instGo" class="btn small hidden">Keep LinkTest on this PC…</button><button id="instRemove" class="btn small hidden">Remove LinkTest from this PC…</button></div>
+  </div>
+</dialog>
+
+<dialog id="instDialog">
+  <div class="dlg-head"><h2>Keep LinkTest on this PC?</h2></div>
+  <p>Right now LinkTest runs from wherever this file happens to be, so it is easy to lose or to end up with several copies.</p>
+  <p>Choosing <b>Yes</b> copies it to one fixed place for your Windows account and adds it to the Start menu. No administrator rights are needed, and it keeps updating itself as before. If another copy is opened later, it hands over to this one.</p>
+  <div class="checks upd-opts"><label><input type="checkbox" id="instDesktop"> Also put a shortcut on the Desktop</label></div>
+  <p class="hint" id="instFolder"></p>
+  <p class="hint">LinkTest restarts once. Anything running (a speed test, a capture) stops.</p>
+  <div class="row wrap upd-btns" style="justify-content:flex-end"><button id="instNever" class="btn">Don't ask again</button><button id="instLater" class="btn">Not now</button><button id="instYes" class="btn primary">Yes, keep it</button></div>
+</dialog>
+
+<dialog id="strayDialog">
+  <div class="dlg-head"><h2 id="strayTitle"></h2></div>
+  <p id="strayText"></p>
+  <p class="hint mono" id="strayPath" style="word-break:break-all"></p>
+  <p class="hint" id="strayNote"></p>
+  <p id="strayAsk"></p>
+  <div class="row wrap upd-btns" style="justify-content:flex-end"><button id="strayKeep" class="btn">Keep the file</button><button id="strayDelete" class="btn primary">Delete the file</button></div>
+</dialog>
+
+<dialog id="uninstDialog">
+  <div class="dlg-head"><h2>Remove LinkTest from this PC?</h2></div>
+  <p>This removes the LinkTest program, its Start menu and Desktop shortcuts, and stops it starting with Windows. LinkTest closes.</p>
+  <div class="checks upd-opts"><label><input type="checkbox" id="uninstSettings"> Also delete my settings, saved results and recordings</label></div>
+  <div class="row wrap upd-btns" style="justify-content:flex-end"><button id="uninstCancel" class="btn">Cancel</button><button id="uninstGo" class="btn danger">Remove LinkTest</button></div>
 </dialog>
 
 <dialog id="aboutDialog">
