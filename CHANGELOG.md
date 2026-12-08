@@ -3,6 +3,15 @@
 All notable changes to LinkTest. The version number is defined once, in
 `linktest.py` (`VERSION`), and read by the UI and `build.py`.
 
+## 0.20.1 - 2026-12-08
+
+- Port checker: a **Both** choice next to TCP and UDP checks every port
+  over both at once and lists them as 443/tcp and 443/udp. The choice is
+  remembered.
+- UDP ports are now checked side by side: a list of silent UDP ports takes
+  one timeout in total instead of one each (30 ports: 1.5 s, was 45 s), and
+  the old silent limit of 20 UDP ports per check is gone (100, like TCP).
+
 ## 0.20.0 - 2026-12-06
 
 The last two tools from the list, both in the Toolbox.

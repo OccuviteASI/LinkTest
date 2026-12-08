@@ -160,10 +160,10 @@ async function tbPort() {
   const r = await tbBusy($('#tbPortGo'), () => api('/api/tool/port', { host: $('#tbPortHost').value, ports: $('#tbPortPorts').value, proto: TB.proto }));
   if (r.error) { tbError('#tbPortError', r.error); $('#tbPortWrap').classList.add('hidden'); return; }
   const word = { open: ['Open', 'pill-good'], closed: ['Closed', 'pill-bad'], filtered: ['No answer', 'pill-warn'], unknown: ['Open or blocked', 'pill-muted'], error: ['Error', 'pill-bad'] };
-  $('#tbPortTable tbody').innerHTML = r.rows.map(x => `<tr><td class="mono">${x.port}${x.service ? `<span class="sub">${esc(x.service)}</span>` : ''}</td><td><span class="pill ${word[x.state][1]}">${word[x.state][0]}</span></td><td>${esc(x.detail)}</td></tr>`).join('');
+  $('#tbPortTable tbody').innerHTML = r.rows.map(x => `<tr><td class="mono">${x.port}${r.proto === 'both' ? '/' + x.proto : ''}${x.service ? `<span class="sub">${esc(x.service)}</span>` : ''}</td><td><span class="pill ${word[x.state][1]}">${word[x.state][0]}</span></td><td>${esc(x.detail)}</td></tr>`).join('');
   $('#tbPortWrap').classList.remove('hidden');
-  $('#tbPortNote').textContent = `${r.proto.toUpperCase()} to ${r.host}${r.host !== r.ip ? ` (${r.ip})` : ''}, tested from this computer.` +
-    (r.proto === 'udp' ? ' UDP has no handshake: only a reply proves a port is open, and silence can mean open or blocked.' : '');
+  $('#tbPortNote').textContent = `${r.proto === 'both' ? 'TCP and UDP' : r.proto.toUpperCase()} to ${r.host}${r.host !== r.ip ? ` (${r.ip})` : ''}, tested from this computer.` +
+    (r.proto !== 'tcp' ? ' UDP has no handshake: only a reply proves a port is open, and silence can mean open or blocked.' : '');
 }
 
 async function tbCert() {
@@ -217,7 +217,7 @@ async function tbWhois() {
 }
 
 function wireToolbox() {
-  $$('#tbPortProto button').forEach(b => b.onclick = () => { TB.proto = b.dataset.v; $$('#tbPortProto button').forEach(x => x.classList.toggle('on', x === b)); });
+  $$('#tbPortProto button').forEach(b => b.onclick = () => { TB.proto = b.dataset.v; $$('#tbPortProto button').forEach(x => x.classList.toggle('on', x === b)); api('/api/settings', { patch: { portCheckProto: TB.proto } }); });
   $('#tbPortGo').onclick = tbPort;
   $('#tbCertGo').onclick = tbCert;
   $('#tbSubnetGo').onclick = tbSubnet;
@@ -512,6 +512,7 @@ TAB_HOOKS.toolbox = async () => {
   TB.wolLoaded = true;
   const s = (await api('/api/settings')).settings || {};
   tbWakeSaved(s.wolSaved || []);
+  if (['tcp', 'udp', 'both'].includes(s.portCheckProto)) { TB.proto = s.portCheckProto; $$('#tbPortProto button').forEach(x => x.classList.toggle('on', x.dataset.v === TB.proto)); }
   if (s.snmpViewer && !$('#tbSnmpHost').value) { $('#tbSnmpHost').value = s.snmpViewer.host || ''; $('#tbSnmpComm').value = s.snmpViewer.community || ''; }
 };
 wireStageC();

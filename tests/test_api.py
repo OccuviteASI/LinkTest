@@ -142,6 +142,10 @@ class ApiTests(unittest.TestCase):
         st, d = self.srv.call("POST", "/api/tool/port", {"host": "127.0.0.1", "ports": f"{self.srv.port},1"})
         self.assertEqual([r["state"] for r in d["rows"]], ["open", "closed"])
         self.assertEqual(self.srv.call("POST", "/api/tool/port", {"host": "127.0.0.1", "ports": "99999"})[0], 400)
+        st, d = self.srv.call("POST", "/api/tool/port", {"host": "127.0.0.1", "ports": f"{self.srv.port},1", "proto": "both"})
+        self.assertEqual([(r["port"], r["proto"]) for r in d["rows"]],
+                         [(self.srv.port, "tcp"), (self.srv.port, "udp"), (1, "tcp"), (1, "udp")])
+        self.assertEqual((d["rows"][0]["state"], d["rows"][1]["state"]), ("open", "closed"))
         self.assertEqual(self.srv.call("POST", "/api/tool/cert", {"target": "127.0.0.1:1"})[0], 400)
         st, d = self.srv.call("POST", "/api/whois", {"q": "192.168.1.1"})     # private: answered without the internet
         self.assertTrue(d["private"])

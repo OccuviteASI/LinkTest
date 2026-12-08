@@ -87,25 +87,30 @@ def port_check(host: str, ports_text, proto: str = "tcp", timeout_ms: int = 3000
     if host.count(":") == 1 and not ports_text:          # host:port typed in one box
         host, ports_text = host.split(":")
     ports = parse_ports(ports_text)
-    proto = "udp" if str(proto).lower() == "udp" else "tcp"
+    proto = str(proto).lower()
+    proto = proto if proto in ("udp", "both") else "tcp"
     try:
         ip = nt.resolve4(host)
     except Exception:
         raise ValueError(f"The name {host} could not be looked up.") from None
-    rows = []
-    if proto == "tcp":
+    tcp_rows: dict[int, dict] = {}
+    udp_rows: dict[int, dict] = {}
+    if proto in ("tcp", "both"):
         states = nt.tcp_probe(ip, ports, timeout_ms)
         for p in ports:
             st = states.get(p, "timeout")
-            rows.append({"port": p, "state": {"open": "open", "refused": "closed", "timeout": "filtered"}.get(st, "error"),
-                         "detail": {"open": "something is listening and accepted the connection",
-                                    "refused": "the host answered, but nothing is listening on this port",
-                                    "timeout": "no answer: a firewall is dropping it, or the host is off or unreachable"}.get(st, "could not test"),
-                         "service": nt.PORT_NAMES.get(p)})
-    else:
-        for p in ports[:20]:
-            st, detail = _udp_check(ip, p, timeout_ms / 1000)
-            rows.append({"port": p, "state": st, "detail": detail, "service": nt.PORT_NAMES.get(p)})
+            tcp_rows[p] = {"port": p, "proto": "tcp", "state": {"open": "open", "refused": "closed", "timeout": "filtered"}.get(st, "error"),
+                           "detail": {"open": "something is listening and accepted the connection",
+                                      "refused": "the host answered, but nothing is listening on this port",
+                                      "timeout": "no answer: a firewall is dropping it, or the host is off or unreachable"}.get(st, "could not test"),
+                           "service": nt.PORT_NAMES.get(p)}
+    if proto in ("udp", "both"):
+        import concurrent.futures
+        # side by side, not one after another: a silent UDP port takes the whole timeout to give up
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(32, len(ports))) as pool:
+            for p, (st, detail) in zip(ports, pool.map(lambda q: _udp_check(ip, q, timeout_ms / 1000), ports)):
+                udp_rows[p] = {"port": p, "proto": "udp", "state": st, "detail": detail, "service": nt.PORT_NAMES.get(p)}
+    rows = [r for p in ports for r in (tcp_rows.get(p), udp_rows.get(p)) if r]     # both: TCP then UDP for each port
     return {"host": host, "ip": ip, "proto": proto, "rows": rows}
 
 
