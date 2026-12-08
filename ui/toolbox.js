@@ -312,7 +312,7 @@ async function scanChangesLoad() {
 }
 
 /* ------------------------------------------------------------------------ */
-/* Toolbox: link quality, MTU, SNMP viewer                                  */
+/* Toolbox: link quality, MTU                                               */
 /* ------------------------------------------------------------------------ */
 const QL = { timer: null };
 const tbBps = b => b == null ? '' : b >= 1e9 ? (b / 1e9).toFixed(2) + ' Gbit/s' : b >= 1e6 ? (b / 1e6).toFixed(1) + ' Mbit/s' : b >= 1e3 ? (b / 1e3).toFixed(0) + ' kbit/s' : Math.round(b) + ' bit/s';
@@ -377,32 +377,6 @@ async function tbMtu() {
   $('#tbMtuKv').innerHTML = kvHtml([['Path MTU', `${r.mtu} bytes`], ['Largest ping payload', `${r.payload} bytes (ping -f -l ${r.payload} on Windows)`, true],
     ['TCP segment size (MSS)', `${r.mss} bytes`], ['Reported by', r.reporter, true], ['Tested towards', r.host !== r.ip ? `${r.host} (${r.ip})` : r.ip, true],
     ['Sizes tried', r.probes.map(p => `${p.mtu}${p.ok ? ' ✓' : ' ✗'}`).join('  '), true]]);
-}
-
-const SN = { timer: null, data: null };
-function snmpRender() {
-  const d = SN.data; if (!d) return;
-  const dur = s => s == null ? '' : s >= 86400 ? `${Math.floor(s / 86400)} days ${Math.floor(s % 86400 / 3600)} h` : s >= 3600 ? `${Math.floor(s / 3600)} h ${Math.floor(s % 3600 / 60)} min` : `${Math.floor(s / 60)} min`;
-  $('#tbSnmpKv').innerHTML = kvHtml([['Name', d.name], ['Device', d.descr], ['Location', d.location], ['Contact', d.contact], ['Running for', dur(d.uptimeS)], ['Ports', `${d.up} of ${d.total} up`]]);
-  $('#tbSnmpBar').classList.remove('hidden'); $('#tbSnmpWrap').classList.remove('hidden');
-  $('#tbSnmpRates').textContent = d.ratesSince ? `Traffic averaged over the last ${Math.round(d.ratesSince)} s.` : 'Press Read again (or tick refresh) to see current traffic.';
-  const upOnly = $('#tbSnmpUpOnly').checked, sp = v => v == null ? '' : v >= 1e9 ? +(v / 1e9).toFixed(1) + ' Gbit/s' : v >= 1e6 ? Math.round(v / 1e6) + ' Mbit/s' : Math.round(v / 1e3) + ' kbit/s';
-  $('#tbSnmpTable tbody').innerHTML = d.interfaces.filter(r => !upOnly || r.up).map(r =>
-    `<tr class="${r.up ? '' : 'dim'}"><td>${esc(r.name || 'port ' + r.index)}${r.alias ? `<span class="sub">${esc(r.alias)}</span>` : ''}${r.mac ? `<span class="sub mono">${esc(r.mac)}</span>` : ''}</td>` +
-    `<td><span class="pill ${r.up ? 'pill-good' : r.enabled ? 'pill-muted' : 'pill-bad'}">${r.up ? 'up' : r.enabled ? 'down' : 'disabled'}</span></td><td>${r.up ? sp(r.speed) : ''}</td>` +
-    `<td>${tbBps(r.inBps)}</td><td>${tbBps(r.outBps)}</td><td class="${r.errors ? 'h-loss bad' : ''}">${r.errors ? r.errors.toLocaleString() : ''}${r.discards ? `<span class="sub">${r.discards.toLocaleString()} dropped</span>` : ''}</td>` +
-    `<td class="soft">${r.inBytes != null ? fmtBytes(r.inBytes) + ' / ' + fmtBytes(r.outBytes) : ''}</td></tr>`).join('');
-}
-async function tbSnmp(quiet) {
-  if (!quiet) tbError('#tbSnmpError', '');
-  const r = quiet ? await api('/api/tool/snmp', { host: $('#tbSnmpHost').value, community: $('#tbSnmpComm').value })
-    : await tbBusy($('#tbSnmpGo'), () => api('/api/tool/snmp', { host: $('#tbSnmpHost').value, community: $('#tbSnmpComm').value }));
-  if (r.error) { tbError('#tbSnmpError', r.error); $('#tbSnmpAuto').checked = false; snmpAuto(); return; }
-  SN.data = r; snmpRender();
-}
-function snmpAuto() {
-  if (SN.timer) { clearInterval(SN.timer); SN.timer = null; }
-  if ($('#tbSnmpAuto').checked) SN.timer = setInterval(() => { if (T.tab === 'toolbox' && !document.hidden) tbSnmp(true); }, 5000);
 }
 
 /* ------------------------------------------------------------------------ */
@@ -498,10 +472,7 @@ function wireStageD() {
   $('#tbProgGo').onclick = tbProgMeasure;
   $('#tbQualGo').onclick = tbQual;
   $('#tbMtuGo').onclick = tbMtu;
-  $('#tbSnmpGo').onclick = () => tbSnmp(false);
-  $('#tbSnmpAuto').onchange = snmpAuto;
-  $('#tbSnmpUpOnly').onchange = snmpRender;
-  ENTER_MAP.push(['#tbQualHost', '#tbQualGo', () => !$('#tbQualGo').classList.contains('stop')], ['#tbMtuHost', '#tbMtuGo'], ['#tbSnmpHost,#tbSnmpComm', '#tbSnmpGo']);
+  ENTER_MAP.push(['#tbQualHost', '#tbQualGo', () => !$('#tbQualGo').classList.contains('stop')], ['#tbMtuHost', '#tbMtuGo']);
 }
 
 TAB_HOOKS.internet = () => { inetPoll(); connLoad(false); };
@@ -513,7 +484,6 @@ TAB_HOOKS.toolbox = async () => {
   const s = (await api('/api/settings')).settings || {};
   tbWakeSaved(s.wolSaved || []);
   if (['tcp', 'udp', 'both'].includes(s.portCheckProto)) { TB.proto = s.portCheckProto; $$('#tbPortProto button').forEach(x => x.classList.toggle('on', x.dataset.v === TB.proto)); }
-  if (s.snmpViewer && !$('#tbSnmpHost').value) { $('#tbSnmpHost').value = s.snmpViewer.host || ''; $('#tbSnmpComm').value = s.snmpViewer.community || ''; }
 };
 wireStageC();
 wireStageD();

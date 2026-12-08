@@ -803,23 +803,6 @@
     </div>
   </section>
 
-  <section class="card" data-collapse="tb.snmp">
-    <div class="row between wrap"><h2>Look inside a switch or router</h2><span class="hint csum">SNMP device viewer</span></div>
-    <div class="cbody">
-      <p class="hint">Reads a managed switch, router, access point or printer over SNMP: its name, how long it has been up, and every port with its link state, speed, traffic and error counts. SNMP (v2c) must be switched on in the device; the community is its read password, often "public".</p>
-      <div class="row wrap">
-        <input id="tbSnmpHost" type="text" placeholder="Device address, e.g. 192.168.1.2" spellcheck="false" autocomplete="off" style="flex:2;min-width:200px">
-        <input id="tbSnmpComm" type="text" placeholder="Community (public)" spellcheck="false" autocomplete="off" style="flex:1;min-width:140px">
-        <button id="tbSnmpGo" class="btn primary">Read</button>
-        <label class="hint"><input type="checkbox" id="tbSnmpAuto"> refresh every 5 seconds</label>
-      </div>
-      <div id="tbSnmpError" class="error hidden"></div>
-      <div class="kv" id="tbSnmpKv"></div>
-      <div class="row wrap hidden" id="tbSnmpBar" style="margin-top:6px"><label class="hint"><input type="checkbox" id="tbSnmpUpOnly"> only ports that are up</label><span class="hint" id="tbSnmpRates"></span></div>
-      <div class="table-wrap hidden" id="tbSnmpWrap" style="max-height:480px;overflow:auto"><table class="table" id="tbSnmpTable"><thead><tr><th>Port</th><th>Link</th><th>Speed</th><th>In</th><th>Out</th><th>Errors</th><th>Total in / out</th></tr></thead><tbody></tbody></table></div>
-    </div>
-  </section>
-
   <section class="card" data-collapse="tb.switch">
     <div class="row between wrap"><h2>Which switch port am I plugged into?</h2><span class="hint csum">Switch port finder</span></div>
     <div class="cbody">
@@ -981,7 +964,7 @@
 
   <p><b>Wake a computer:</b> only works for computers on a cable with Wake-on-LAN switched on; LinkTest sends the signal but cannot tell whether the computer woke, so watch it with the Ping monitor. <b>Who hands out addresses:</b> a healthy network has exactly one DHCP server. <b>What changed since the last scan</b> (Scan tab): scan the same range again and LinkTest lists new devices, missing ones and changes; a changed hardware address means a different device took over that address.</p>
 
-  <p><b>Link quality:</b> calls need a steady stream more than raw speed; a score of 4 or more is excellent, under 3.5 people start to notice. Test your router first (that checks the Wi-Fi or cable), then something further away. <b>MTU test:</b> 1500 is normal; a smaller number is not a fault by itself, but if LinkTest warns that big packets disappear, lowering the MTU on the VPN usually cures stalled transfers. <b>SNMP viewer:</b> ports with error counts that keep climbing usually have a bad cable or a speed mismatch.</p>
+  <p><b>Link quality:</b> calls need a steady stream more than raw speed; a score of 4 or more is excellent, under 3.5 people start to notice. Test your router first (that checks the Wi-Fi or cable), then something further away. <b>MTU test:</b> 1500 is normal; a smaller number is not a fault by itself, but if LinkTest warns that big packets disappear, lowering the MTU on the VPN usually cures stalled transfers.</p>
 
   <p><b>Switch port finder:</b> answers "which socket in the comms room is this?" without tracing a cable. Cheap unmanaged switches never announce themselves, and Wi-Fi has no switch port. <b>What is using the network:</b> the list is instant; the download / upload figures need "Measure traffic", which records for a few seconds. "Unknown" traffic came from connections too brief to match to a program.</p>
 

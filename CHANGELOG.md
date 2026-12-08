@@ -3,6 +3,14 @@
 All notable changes to LinkTest. The version number is defined once, in
 `linktest.py` (`VERSION`), and read by the UI and `build.py`.
 
+## 0.20.2 - 2026-12-08
+
+- Removed the SNMP device viewer ("Look inside a switch or router") from
+  the Toolbox. SNMPathy is the tool for looking at devices over SNMP; the
+  viewer here only spoke SNMP v2c and would have reported v3 devices as not
+  answering. The network scan still asks routers over SNMP for the hardware
+  addresses of devices on other networks.
+
 ## 0.20.1 - 2026-12-08
 
 - Port checker: a **Both** choice next to TCP and UDP checks every port

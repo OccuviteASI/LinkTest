@@ -39,7 +39,7 @@ import wifiscan as ws
 
 FEATURE_MODULES = (inettools, neighbors, procnet, scanlog, toolbox)   # imported for the API routes they register
 APP_NAME = "LinkTest"
-VERSION = "0.20.1"
+VERSION = "0.20.2"
 IS_WIN = os.name == "nt"
 IS_LINUX = sys.platform.startswith("linux")
 IS_MAC = sys.platform == "darwin"

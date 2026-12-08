@@ -169,7 +169,7 @@ class ApiTests(unittest.TestCase):
         lossy = [(i / 20, None if i % 10 == 0 else 30.0) for i in range(200)]
         self.assertEqual(toolbox.LinkQuality._summarise("x", "x", lossy, 20, False)["lossPct"], 10.0)
         self.assertEqual(self.srv.call("POST", "/api/tool/mtu", {"host": ""})[0], 400)
-        self.assertEqual(self.srv.call("POST", "/api/tool/snmp", {"host": ""})[0], 400)
+        self.assertEqual(self.srv.call("POST", "/api/tool/snmp", {"host": "x"})[0], 404)   # the SNMP viewer was removed
 
     def test_switch_announcements_and_traffic_by_program(self):
         sys.path.insert(0, ROOT)
